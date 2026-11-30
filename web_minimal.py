@@ -76,7 +76,7 @@ MINIMAL_CONFIG_KEYS = (
     "code_limit_warn_enabled", "code_limit_warn_template", "code_limit_count_by", "code_store_enabled", "code_image_max_kb",
     "code_store_ttl_hours", "code_stats_keep_days", "code_stats_keep_hours",
     "link_store_hours", "miniapp_store_hours", "log_image_hours", "leave_log_image_hours",
-    "directory_group_ttl", "directory_member_ttl",
+    "directory_group_ttl", "directory_member_ttl", "name_guard_enabled",
     "live_log_enabled", "live_log_show_text", "live_log_size",
     "code_board_enabled", "code_board_size",
     "auto_accept_friend_enabled", "auto_accept_friend_scope", "auto_accept_invite_enabled",
@@ -585,6 +585,26 @@ class MinimalWebMixin:
         )
         return jsonify({"status": "success", "data": data})
 
+    async def _web_minimal_names_preview(self):
+        """按规则组的名片 / 昵称规则把所有群的成员缓存过一遍，只列出，不处理（name_guard.py）。"""
+        return jsonify({"status": "success", "data": self._nm_preview()})
+
+    async def _web_minimal_names_apply(self):
+        ok, msg = self._cfg_check("enabled", "处理")
+        if not ok:
+            return self._minimal_error(msg)
+        data = await self._minimal_body()
+        items = data.get("items") if isinstance(data.get("items"), list) else []
+        if not items:
+            return self._minimal_error("请选择要处理的人")
+        client = await self._get_client()
+        if not client:
+            return self._minimal_error("无法获取QQ客户端")
+        n = await self._nm_apply(client, items[:500], **self._web_log())
+        if not n:
+            return self._minimal_error("这些人按现在的缓存已经不命中规则了（可能改过名字），没有要处理的")
+        return jsonify({"status": "success", "data": {"queued": n}})
+
     async def _web_minimal_storage(self):
         """存储占用（storage_admin.py）：统计在线程里做。"""
         try:
@@ -867,7 +887,7 @@ class MinimalWebMixin:
             client = await self._get_client()
             if client:
                 await self._dir_groups(client)
-        result = self._rg_test(text=str(data.get("text") or ""), code=str(data.get("code") or ""),
+        result = self._rg_test(name=str(data.get("name") or ""), text=str(data.get("text") or ""), code=str(data.get("code") or ""),
                                app=str(data.get("app") or ""), group_id=str(data.get("group_id") or "").strip(),
                                title=str(data.get("title") or ""), card_group=str(data.get("card_group") or ""))
         links = extract_links(str(data.get("text") or ""))

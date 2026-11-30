@@ -265,6 +265,17 @@ class KeywordGuardMixin:
             if kicked:
                 mute_on = False
 
+        # 群名片 / 昵称违规（name_guard.py）：没踢的话把群名片改成干净的名字
+        name_reset = ""
+        if kind == "name" and action and not kicked and action.get("name_reset") \
+                and callable(getattr(self, "_nm_reset_card", None)):
+            client = await self._get_client(event)
+            if client:
+                ok, err = await self._nm_reset_card(client, group_id, user_id, action)
+                name_reset = "重置名片" if ok else "重置名片失败"
+                if not ok and err:
+                    kick_note = f"{kick_note}；改名片失败：{err}" if kick_note else f"改名片失败：{err}"
+
         muted = False
         if mute_on and not self._hit_throttled("mute", group_id, user_id):
             muted = await self._mute_member(event, duration)
@@ -279,6 +290,8 @@ class KeywordGuardMixin:
             parts.append("禁言")
         if kicked:
             parts.append(kicked)
+        if name_reset:
+            parts.append(name_reset)
         if backed_up:
             parts.append("已备份" if recall_on else "已抄送")
         elif not recall_on:
@@ -289,7 +302,7 @@ class KeywordGuardMixin:
         live_set("hit", action, reason)
         logger.info(f"[GroupMgr] {reason}: {user_name}({user_id}) in {group_id} -> {action}")
         op = {"wxcode": "葵花码撤回", "code_limit": "码发送超限撤回", "miniapp": "小程序撤回",
-              "link": "链接撤回", "groupcard": "群名片撤回"}.get(kind, "关键词撤回")
+              "link": "链接撤回", "groupcard": "群名片撤回", "name": "名片违规撤回"}.get(kind, "关键词撤回")
         self._record_op(
             op if recall_on else op[:-2] + "提醒",
             source="自动", group_id=group_id,
@@ -401,15 +414,28 @@ class KeywordGuardMixin:
         block：先加入插件黑名单，在本群踢出并勾选「拒绝再次加群」，再在后台把他从其它管理的群里踢出。
         群主 / 管理员踢不了（_kick_targets_in_group 会跳过并记失败）。
         """
-        kicker = getattr(self, "_kick_targets_in_group", None)
-        if not callable(kicker):
+        if not callable(getattr(self, "_kick_targets_in_group", None)):
             return "", ""
         client = await self._get_client(event)
         if not client:
             return "", "没有可用的 QQ 连接，没有踢"
+        return await self._hg_kick_client(client, group_id, user_id, action, reason)
+
+    async def _hg_kick_client(self, client, group_id: str, user_id: str, action: dict, reason: str) -> Tuple[str, str]:
+        """同 _hg_kick，传入 QQ 连接（改名片 / 入群 / 扫描这些没有消息的场合用）。
+
+        action._name_hit：因群名片 / 昵称违规被踢——踢之前先把群名片改掉（name_guard._nm_before_kick），
+        不然「XXX 被移出群聊」又把广告名字展示一次。
+        """
+        kicker = getattr(self, "_kick_targets_in_group", None)
+        if not callable(kicker):
+            return "", ""
         ok, why = await self._hg_kick_eval(client, group_id, user_id, action)
         if not ok:
             return "", why
+        pre_note = ""
+        if action.get("_name_hit") and callable(getattr(self, "_nm_before_kick", None)):
+            pre_note = await self._nm_before_kick(client, group_id, user_id, action)
         block = action.get("kick") == "block"
         label = "踢出并拉黑" if block else "踢出"
         why_text = (f"命中规则自动{label}：{reason}" + (f"（{why}）" if why else ""))[:200]
@@ -419,7 +445,7 @@ class KeywordGuardMixin:
         result = await kicker(client, group_id, [str(user_id)], block, assume_present=True, log=log)
         if str(user_id) not in [str(u) for u in result.get("kicked", [])]:
             fail = result.get("skipped") or (result.get("failed") or {}).get(str(user_id)) or "踢人失败"
-            return "", f"{label}失败：{fail}" + ("（已加入黑名单）" if block else "")
+            return "", f"{label}失败：{fail}" + ("（已加入黑名单）" if block else "") + (f"；{pre_note}" if pre_note else "")
         if block and callable(getattr(self, "_kick_users_across_groups", None)):
             # 其它群放到后台：逐个群查成员、踢人，不拖住这条消息后面的处理
             tasks = getattr(self, "_hg_tasks", None)
@@ -439,7 +465,7 @@ class KeywordGuardMixin:
             task = asyncio.create_task(others())
             tasks.add(task)
             task.add_done_callback(tasks.discard)
-        return label, ""
+        return label, pre_note
 
     # ------------------------------------------------------------------
     # 流水线入口

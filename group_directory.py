@@ -330,6 +330,12 @@ class GroupDirectoryMixin:
                     scan(client, gid, members, trigger or "刷新群成员")
                 except Exception as e:
                     logger.debug(f"[GroupMgr] 安排黑名单成员扫描失败({gid}): {e}")
+            name_scan = getattr(self, "_nm_scan_schedule", None)   # 名片 / 昵称打广告（name_guard.py）
+            if callable(name_scan):
+                try:
+                    name_scan(client, gid, members, trigger or "刷新群成员")
+                except Exception as e:
+                    logger.debug(f"[GroupMgr] 安排名片检查失败({gid}): {e}")
             return members
 
     def _dir_cached_member(self, gid, uid) -> Optional[dict]:
@@ -538,6 +544,8 @@ class GroupDirectoryMixin:
                 self._dir_spawn(self._dir_fetch_new_group(event, gid))
                 return
             self._dir_upsert_member(gid, uid, role="member", join_time=int(time.time()))
+            if callable(getattr(self, "_nm_on_join", None)):   # 名片 / 昵称打广告（name_guard.py）
+                self._dir_spawn(self._nm_on_join(event, gid, uid))
         elif kind == "group_decrease":
             if uid == self_id or raw.get("sub_type") == "kick_me":
                 self._dir_forget_group(gid)
@@ -550,6 +558,8 @@ class GroupDirectoryMixin:
                 self._dir_spawn(self._dir_scan_after_admin(event, gid))
         elif kind == "group_card":
             self._dir_upsert_member(gid, uid, card=str(raw.get("card_new") or ""))
+            if uid != self_id and callable(getattr(self, "_nm_on_card_change", None)):
+                self._dir_spawn(self._nm_on_card_change(event, gid, uid, str(raw.get("card_new") or "")))
 
     def _dir_spawn(self, coro) -> None:
         tasks = getattr(self, "_dir_tasks", None)

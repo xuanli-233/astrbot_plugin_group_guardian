@@ -1190,6 +1190,7 @@ body.bs-full #tab-bigscreen{padding:20px 24px;min-height:100vh;box-sizing:border
               <input class="input-sm" id="rgTestApp" style="width:180px" placeholder="小程序名或 appid（可选）" />
               <input class="input-sm" id="rgTestTitle" style="width:200px" placeholder="小程序卡片标题（可选）" />
               <input class="input-sm" id="rgTestCard" style="width:170px" placeholder="群名片分享的群号（可选）" />
+              <input class="input-sm" id="rgTestName" style="width:170px" placeholder="群名片 / 昵称（可选）" />
               <button class="btn btn-outline btn-sm" id="btnRgTest">测试</button></div>
             <div id="rgTestResult"></div>
           </div>
@@ -4720,6 +4721,43 @@ function rgAppBuild(r) {
   return cond ? (r.app || '*') + ' | ' + cond : r.app;
 }
 var RG_KICK_TEXT = { kick: '踢出本群', block: '踢出并拉黑' };
+var RG_NAME_PRESETS = [
+  ['加 V / 加微', 'contains', '加v', '「加v」「加 ｖ」「加微信」「加薇」整理后都含「加v」'],
+  ['名字里有长数字', 'regex', '\\d{6,}', '6 位以上的数字（QQ 号、微信号、手机号）；「①②③」「一二三」写法也算'],
+  ['私聊 / 私我', 'regex', '私(聊|我|信)', '名字里写「私聊领取」「私我」'],
+  ['兼职 / 刷单', 'regex', '兼职|刷单|日结|代刷', '常见引流词'],
+  ['看主页 / 看空间', 'regex', '(看|进)(主页|空间|资料)', '把人往个人主页引']
+];
+async function rgNamesPreview() {
+  var res = await safeGet('minimal/names/preview');
+  if (isApiError(res)) { toast(mnErr(res), 'error'); return; }
+  var d = mnData(res) || {}, items = d.items || [];
+  var head = '按<b>已保存</b>的规则检查了 ' + d.groups_cached + ' / ' + d.groups_total + ' 个群的成员缓存' +
+    (d.groups_cached < d.groups_total ? '（没缓存的群不在里面，可以到「群成员缓存」刷新）' : '') + '。' +
+    (d.enabled ? '' : '<br><span style="color:var(--warning)">「名片 / 昵称检查」开关关着：自动检查不工作，这里手动处理仍然可以。</span>');
+  if (!items.length) { showModal('名片 / 昵称检查', '<p>' + head + '</p><p class="mn-hint">没有发现命中的人。</p>', '<button class="btn btn-primary btn-sm" id="nmClose">关闭</button>'); $('#nmClose').addEventListener('click', closeModal); return; }
+  showModal('名片 / 昵称检查：' + d.total + ' 人次命中',
+    '<p class="mn-hint" style="margin:0 0 8px">' + head + (d.total > items.length ? ' 只列出前 ' + items.length + ' 条。' : '') + '勾选后点「处理」，按各自规则组的处理方式执行（踢人照样看「踢谁」条件，被踢前先改名片）。</p>' +
+    '<div style="max-height:55vh;overflow:auto"><table class="mn-table"><thead><tr><th><input type="checkbox" id="nmAll" checked /></th><th>成员</th><th>群</th><th>名字</th><th>规则组 / 规则</th><th>会怎么处理</th></tr></thead><tbody>' +
+    items.map(function(x, i) {
+      return '<tr><td><input type="checkbox" class="nm-ck" data-i="' + i + '" checked /></td><td>' + mbrLink(x.user_id) + '</td>' +
+        '<td style="white-space:nowrap">' + esc(x.group_name || x.group_id) + '</td>' +
+        '<td style="word-break:break-all"><b>' + esc(x.name) + '</b> <span class="mn-hint">' + (x.which === 'card' ? '群名片' : '昵称') + '</span></td>' +
+        '<td>' + esc(x.rule_group) + '<br><span class="mn-hint">' + esc(x.rule) + '</span></td><td class="mn-hint">' + esc(x.action) + '</td></tr>';
+    }).join('') + '</tbody></table></div>',
+    '<button class="btn btn-ghost btn-sm" id="nmCancel">关闭</button><button class="btn btn-danger btn-sm" id="nmApply">处理勾选的</button>');
+  $('#nmAll').addEventListener('change', function(e) { $$('.nm-ck').forEach(function(c) { c.checked = e.target.checked; }); });
+  $('#nmCancel').addEventListener('click', closeModal);
+  $('#nmApply').addEventListener('click', async function() {
+    var picked = $$('.nm-ck').filter(function(c) { return c.checked; }).map(function(c) { return items[Number(c.getAttribute('data-i'))]; });
+    if (!picked.length) { toast('先勾选要处理的人', 'warning'); return; }
+    closeModal();
+    if (!(await mnConfirm('处理 ' + picked.length + ' 人次？按各自规则组的处理方式执行（可能会改名片、禁言或踢人），在后台逐个进行，结果写进操作记录。', { title: '确认处理', okText: '处理', danger: true }))) return;
+    var r = await safePost('minimal/names/apply', { items: picked.map(function(x) { return { group_id: x.group_id, user_id: x.user_id }; }) });
+    if (isApiError(r)) { toast(mnErr(r), 'error'); return; }
+    toast('已开始处理 ' + ((mnData(r) || {}).queued || 0) + ' 人次，结果看操作记录', 'success');
+  });
+}
 var RG_KICK_CONDS = [
   ['kick_days', '入群不满', '天', 3650, '新进群的人'],
   ['kick_groups', '同时在 ≥', '个管理的群', 500, '按群成员缓存数；广告号常常一次进很多群'],
@@ -4745,7 +4783,7 @@ function rgActionText(a, forceRecall) {
 }
 // 「引流广告」预设：勤工俭学 / 兼职拉群这类广告的常见写法 + 分享别的群的名片；刚进群的直接踢出并拉黑
 function rgPresetDraft() {
-  return { id: 0, is_default: false, name: '引流广告（自动踢）', enabled: true, scope: [],
+  return { id: 0, is_default: false, name: '引流广告（自动踢）', enabled: true, scope: [], names: [],
     keywords: [
       { type: 'contains', value: '勤工俭学' }, { type: 'contains', value: '勤工助学' },
       { type: 'regex', value: '(勤工|兼职|助学|副业).{0,40}(进群|加群|QQ ?群|新群)' },
@@ -4800,7 +4838,7 @@ function rgRenderList() {
       '<div class="si-main"><div class="si-title">' + (g.is_default ? '' : '<span class="mn-hint">' + (i + 1) + '.</span> ') + esc(g.name) +
       (g.is_default ? ' <span class="mn-chip">默认 · 最后检查</span>' : '') + (g.enabled ? '' : ' <span class="mn-chip">已停用</span>') +
       (on && RG.dirty ? ' <span class="rg-dirty">未保存</span>' : '') + '</div>' +
-      '<div class="si-sub">关键词 ' + g.keywords.length + ' · 码 ' + g.code_rules.length + ' · 小程序 ' + g.apps.length + ((g.cards || {}).group_card ? ' · 群名片' : '') + ' ｜ ' + esc(rgActionText(g.action)) + ' ｜ ' + esc(rgScopeText(g)) + '</div></div></div>';
+      '<div class="si-sub">关键词 ' + g.keywords.length + ' · 码 ' + g.code_rules.length + ' · 小程序 ' + g.apps.length + ((g.names || []).length ? ' · 名字 ' + g.names.length : '') + ((g.cards || {}).group_card ? ' · 群名片' : '') + ' ｜ ' + esc(rgActionText(g.action)) + ' ｜ ' + esc(rgScopeText(g)) + '</div></div></div>';
   }).join('');
   if (RG.sel === 'new') html = '<div class="split-item on"><div class="si-main"><div class="si-title">（新规则组） <span class="rg-dirty">未保存</span></div><div class="si-sub">在右边填写后保存</div></div></div>' + html;
   $('#rgList').innerHTML = html || '<div class="split-empty">还没有规则组</div>';
@@ -4808,10 +4846,10 @@ function rgRenderList() {
 function rgToDraft(g) {
   return {
     id: g.id, is_default: g.is_default, name: g.name, enabled: g.enabled, scope: (g.scope || []).slice(),
-    keywords: g.keywords.map(mnRuleParse), codes: g.code_rules.map(rgCodeParse), apps: g.apps.map(rgAppParse),
+    keywords: g.keywords.map(mnRuleParse), codes: g.code_rules.map(rgCodeParse), apps: g.apps.map(rgAppParse), names: (g.names || []).map(mnRuleParse),
     cards: { group_card: (g.cards || {}).group_card || '', allow: ((g.cards || {}).allow || []).join(' ') },
     action: Object.assign({ recall: true, mute: false, mute_minutes: 30, notice: false, notice_template: '', kick: '', kick_days: 7,
-      kick_groups: 0, kick_kicked: 0, kick_left: 0, kick_match: 'any' }, g.action)
+      kick_groups: 0, kick_kicked: 0, kick_left: 0, kick_match: 'any', name_reset: true, name_card: '' }, g.action)
   };
 }
 async function rgSelect(id, silent) {
@@ -4819,7 +4857,7 @@ async function rgSelect(id, silent) {
   RG.dirty = false;
   if (id === 'new' || id === 'preset') {
     RG.sel = 'new';
-    RG.draft = id === 'preset' ? rgPresetDraft() : { id: 0, is_default: false, name: '', enabled: true, scope: [], keywords: [{ type: 'contains', value: '' }], codes: [], apps: [],
+    RG.draft = id === 'preset' ? rgPresetDraft() : { id: 0, is_default: false, name: '', enabled: true, scope: [], names: [], keywords: [{ type: 'contains', value: '' }], codes: [], apps: [],
       cards: { group_card: '', allow: '' },
       action: { recall: true, mute: false, mute_minutes: 30, notice: false, notice_template: '', kick: '', kick_days: 7,
         kick_groups: 0, kick_kicked: 0, kick_left: 0, kick_match: 'any' } };
@@ -4836,11 +4874,16 @@ function rgMarkDirty() { if (!RG.dirty) { RG.dirty = true; rgRenderList(); $('#r
 function rgTypeSelect(types, value, attrs) {
   return '<select class="input-sm" ' + attrs + '>' + types.map(function(t) { return '<option value="' + t[0] + '"' + (t[0] === value ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>';
 }
+function rgRowsOf(d, kind) { return kind === 'kw' ? d.keywords : kind === 'code' ? d.codes : kind === 'name' ? d.names : d.apps; }
 function rgRowsHtml(kind) {
-  var d = RG.draft, rows = kind === 'kw' ? d.keywords : (kind === 'code' ? d.codes : d.apps);
+  var d = RG.draft, rows = rgRowsOf(d, kind);
   if (!rows.length) return '<p class="mn-hint">还没有，点下面「添加」或用常用规则。</p>';
   return rows.map(function(r, i) {
     var del = '<button class="btn btn-ghost btn-sm" data-rg-del="' + kind + ':' + i + '" title="删除这条">删除</button>';
+    if (kind === 'name') {
+      return '<div class="rg-row">' + rgTypeSelect(RG_KW_TYPES, r.type, 'data-rg-f="name:' + i + ':type"') +
+        '<input class="input-sm v" data-rg-f="name:' + i + ':value" value="' + escAttr(r.value) + '" placeholder="' + (r.type === 'regex' ? '例如 \\d{6,}' : '例如 加v') + '" />' + del + '</div>';
+    }
     if (kind === 'kw') {
       return '<div class="rg-row">' + rgTypeSelect(RG_KW_TYPES, r.type, 'data-rg-f="kw:' + i + ':type"') +
         '<input class="input-sm v" data-rg-f="kw:' + i + ':value" value="' + escAttr(r.value) + '" placeholder="' + escAttr(MN_TYPES[r.type].placeholder) + '" />' + del + '</div>';
@@ -4914,6 +4957,13 @@ function rgRenderEditor() {
     '<div class="rg-sec"><h3>小程序 <span class="n">' + d.apps.length + ' 条 · 卡片和 #小程序:// 链接都算；可以只拦某个小程序里标题符合条件的</span></h3>' +
     '<div class="rg-rows">' + rgRowsHtml('app') + '</div><datalist id="rgAppList">' + rgAppOptions() + '</datalist>' +
     '<div class="rg-presets"><button class="btn btn-outline btn-sm" data-rg-add="app">＋ 添加小程序</button><span class="mn-hint">小程序名包含即命中；在「小程序」页详情里也可以「按这个标题拉黑」</span></div></div>' +
+    '<div class="rg-sec"><h3>名片 / 昵称 <span class="n">' + d.names.length + ' 条 · 匹配群里显示的名字（有群名片看群名片，没有看昵称）</span></h3>' +
+    '<div class="rg-rows">' + rgRowsHtml('name') + '</div>' +
+    '<div class="rg-presets"><button class="btn btn-outline btn-sm" data-rg-add="name">＋ 添加名字规则</button>' +
+    RG_NAME_PRESETS.map(function(p, i) { return '<button class="btn btn-ghost btn-sm" data-rg-preset="name:' + i + '" title="' + escAttr(p[3]) + '">＋ ' + esc(p[0]) + '</button>'; }).join('') +
+    '<button class="btn btn-ghost btn-sm" data-rg-act="names-preview" title="按已保存的规则把所有群的成员缓存过一遍，只列出，确认后再处理">检查所有群…</button></div>' +
+    '<p class="mn-hint">比对前会整理名字：全角转半角、去掉空格符号表情，「威 / 薇 / 微」算 v，「①②③」「一二三」这类连续 5 位以上的数字统一成阿拉伯数字——规则里写「加v」就能拦「加 ｖ：①②③…」。' +
+    '检查时机：成员发言时（直接读消息里的名字，实时）、改群名片时（协议端推送通知时）、入群时、刷新群成员缓存时。群主、管理员、插件管理员、白名单用户不管。</p></div>' +
     '<div class="rg-sec"><h3>群名片 <span class="n">有人在群里分享另一个群的名片（「推荐群聊」卡片）</span></h3>' +
     '<div class="mn-row" style="margin:0"><select class="input-sm" style="width:300px" data-rg-f="card_mode">' +
     [['', '不检查'], ['others', '分享别的群的名片就命中（机器人也在的群除外）'], ['all', '分享任何群的名片都命中']].map(function(o) { return '<option value="' + o[0] + '"' + (d.cards.group_card === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
@@ -4929,6 +4979,9 @@ function rgRenderEditor() {
       (d.is_default ? '码黑名单、解不出的码、码发送超限、已拉黑的链接这些用默认组处理方式的命中仍然撤回。' : '') + '</p>') +
     (d.action.kick ? '<p class="mn-hint" style="margin:0 0 8px">' + (d.action.kick === 'block' ? '踢出并拉黑：加入插件黑名单，在本群踢出并勾选「拒绝再次加群」，再把他从其它管理的群里踢出。' : '') +
       '被踢后会触发「退群后处理」里开启的退群撤回、退群删文件、踢人后暂停加群。<b>不会踢</b>：群主、管理员、插件管理员、白名单用户；不满足上面「踢谁」条件的人（查不到入群时间的，「入群不满」这一项算不满足）——这些情况按下面的禁言处理。</p>' : '') +
+    (d.names.length ? '<div class="mn-row rg-name-act"><label><input type="checkbox" data-rg-f="name_reset"' + (d.action.name_reset !== false ? ' checked' : '') + ' /> 名字违规时' + (d.action.kick ? '（没踢的话）' : '') + '把群名片改成</label>' +
+      '<input class="input-sm" style="width:200px" maxlength="30" data-rg-f="name_card" value="' + escAttr(d.action.name_card || '') + '" placeholder="名片已重置"' + (d.action.name_reset !== false ? '' : ' disabled') + ' />' +
+      '<span class="mn-hint">可用 {uid4}（QQ 号后 4 位）。改成干净的名片也能盖住广告昵称' + (d.action.kick ? '；<b>因名字被踢时总是先改名片再踢</b>，「XXX 被移出群聊」不会再显示广告名字' : '') + '</span></div>' : '') +
     '<div class="mn-row"><span>' + (d.action.kick ? '没有踢的时候' : '') + '</span>' +
     '<label><input type="checkbox" data-rg-f="mute"' + (d.action.mute ? ' checked' : '') + ' /> 同时禁言</label>' +
     '<select class="input-sm" style="width:110px" data-rg-f="mute_minutes"' + (d.action.mute ? '' : ' disabled') + '>' + muteOpts.map(function(x) { return '<option value="' + x + '"' + (x === m ? ' selected' : '') + '>' + rgMinutesText(x) + '</option>'; }).join('') + '<option value="custom">自定义…</option></select></div>' +
@@ -4945,7 +4998,7 @@ function rgField(path, el) {
   var d = RG.draft, v = el.type === 'checkbox' ? el.checked : el.value;
   var p = path.split(':');
   if (p.length === 3) {
-    var rows = p[0] === 'kw' ? d.keywords : (p[0] === 'code' ? d.codes : d.apps), r = rows[Number(p[1])];
+    var rows = rgRowsOf(d, p[0]), r = rows[Number(p[1])];
     if (!r) return;
     var before = r[p[2]];
     r[p[2]] = v;
@@ -4966,6 +5019,8 @@ function rgField(path, el) {
     var lab = el.closest && el.closest('.rg-kc'); if (lab) lab.classList.toggle('on', Number(v) > 0);
   }
   else if (path === 'kick_match') { d.action.kick_match = v; rgRenderEditorKeep(); }
+  else if (path === 'name_reset') { d.action.name_reset = v; rgRenderEditorKeep(); }
+  else if (path === 'name_card') d.action.name_card = v;
   else if (path === 'notice') { d.action.notice = v; rgRenderEditorKeep(); }
   else if (path === 'notice_template') d.action.notice_template = v;
   else if (path === 'mute_minutes') {
@@ -5003,9 +5058,11 @@ function rgCollect() {
       if (x === '' || !(n >= 0 && n <= c[3]) || Math.floor(n) !== n) bad.push(c[1].replace(' ≥', '') + '：填 0–' + c[3] + ' 的整数（0 = 不看）');
     });
   }
-  if (d.action.kick && !kw.length && !codes.length && !apps.length && !d.cards.group_card) bad.push('选了踢人，但这个组没有任何规则');
+  var names = d.names.map(function(r) { return mnRuleBuild(r.type, r.value); }).filter(Boolean);
+  if (String(d.action.name_card || '').length > 30) bad.push('重置后的群名片最多 30 个字');
+  if (d.action.kick && !kw.length && !codes.length && !apps.length && !names.length && !d.cards.group_card) bad.push('选了踢人，但这个组没有任何规则');
   return { bad: bad, data: { id: d.id || undefined, name: String(d.name).trim(), enabled: d.is_default ? true : d.enabled, scope: scope,
-    keywords: kw, code_rules: codes, apps: apps, cards: { group_card: d.cards.group_card, allow: allow },
+    keywords: kw, code_rules: codes, apps: apps, names: names, cards: { group_card: d.cards.group_card, allow: allow },
     action: Object.assign({}, d.action, { kick_days: d.action.kick ? kd : (Number(d.action.kick_days) || 7),
       kick_groups: Number(d.action.kick_groups) || 0, kick_kicked: Number(d.action.kick_kicked) || 0, kick_left: Number(d.action.kick_left) || 0,
       kick_match: d.action.kick_match === 'all' ? 'all' : 'any' }) } };
@@ -5037,17 +5094,19 @@ async function rgOnClick(e) {
     if (k === 'kw') d.keywords.push({ type: 'contains', value: '' });
     if (k === 'code') d.codes.push({ type: 'contains', value: '' });
     if (k === 'app') d.apps.push({ app: '', ttype: '', tvalue: '' });
+    if (k === 'name') d.names.push({ type: 'contains', value: '' });
     rgRenderEditorKeep(); rgMarkDirty();
     var inputs = $$('[data-rg-f^="' + k + ':"]'); if (inputs.length) inputs[inputs.length - 1].focus();
     return;
   }
   if ((v = t.closest('[data-rg-del]'))) {
-    var pd = v.getAttribute('data-rg-del').split(':'), arr = pd[0] === 'kw' ? RG.draft.keywords : (pd[0] === 'code' ? RG.draft.codes : RG.draft.apps);
+    var pd = v.getAttribute('data-rg-del').split(':'), arr = rgRowsOf(RG.draft, pd[0]);
     arr.splice(Number(pd[1]), 1); rgRenderEditorKeep(); rgMarkDirty(); return;
   }
   if ((v = t.closest('[data-rg-preset]'))) {
     var pp = v.getAttribute('data-rg-preset').split(':');
     if (pp[0] === 'kw') { var x = RG_KW_PRESETS[Number(pp[1])]; RG.draft.keywords.push({ type: x[1], value: x[2] }); }
+    else if (pp[0] === 'name') { var z = RG_NAME_PRESETS[Number(pp[1])]; RG.draft.names.push({ type: z[1], value: z[2] }); }
     else { var y = RG_CODE_PRESETS[Number(pp[1])]; RG.draft.codes.push({ type: y[1], value: y[2] }); }
     rgRenderEditorKeep(); rgMarkDirty(); return;
   }
@@ -5055,6 +5114,7 @@ async function rgOnClick(e) {
     var act = v.getAttribute('data-rg-act'), d2 = RG.draft;
     if (act === 'save') { rgSave(); return; }
     if (act === 'codes') { rgShowCodes(d2); return; }
+    if (act === 'names-preview') { if (RG.dirty) toast('检查用的是已保存的规则；当前的修改还没保存', 'warning'); rgNamesPreview(); return; }
     if (act === 'revert') { RG.dirty = false; if (RG.sel === 'new') { RG.sel = null; RG.draft = null; rgRenderList(); rgRenderEditor(); var f = rgOrdered()[0]; if (f) rgSelect(f.id, true); } else rgSelect(RG.sel, true); return; }
     if (act === 'paste') {
       var txt = await promptModal({ title: '批量粘贴关键词', label: '每行一条。普通文字 = 包含；= 开头 = 完全相同；re: 开头 = 正则。', multiline: true, okText: '添加' });
@@ -5089,8 +5149,8 @@ function rgOnInput(e) {
 async function rgTest() {
   var out = $('#rgTestResult');
   var data = { text: $('#rgTestText').value, code: $('#rgTestCode').value, app: $('#rgTestApp').value, title: $('#rgTestTitle').value, group_id: $('#rgTestGroup').value,
-    card_group: $('#rgTestCard').value.trim() };
-  if (!data.text.trim() && !data.code.trim() && !data.app.trim() && !data.title.trim() && !data.card_group) { out.innerHTML = '<div class="mn-result no">请先输入要测试的内容</div>'; return; }
+    card_group: $('#rgTestCard').value.trim(), name: $('#rgTestName').value };
+  if (!data.text.trim() && !data.code.trim() && !data.app.trim() && !data.title.trim() && !data.card_group && !data.name.trim()) { out.innerHTML = '<div class="mn-result no">请先输入要测试的内容</div>'; return; }
   var res = await safePost('minimal/rulegroups/test', data);
   if (isApiError(res)) { out.innerHTML = '<div class="mn-result err">' + esc(mnErr(res)) + '</div>'; return; }
   var d = mnData(res) || {};
@@ -5102,7 +5162,8 @@ async function rgTest() {
   };
   out.innerHTML = line('消息文字', d.text, data.text.trim()) + line('码内容', d.code, data.code.trim()) +
     line('小程序', d.app, data.app.trim() || data.title.trim() || /#小程序:\/\//.test(data.text)) +
-    line('群名片', d.card, data.card_group);
+    line('群名片', d.card, data.card_group) +
+    (data.name.trim() ? line('名片 / 昵称', d.name, true) + '<p class="mn-hint">整理后的名字：' + esc(d.name_normalized || '（空）') + '</p>' : '');
 }
 
 function mnToggleDriverRows() {
@@ -5588,7 +5649,7 @@ function brRender() {
         '<button class="btn btn-ghost btn-sm" data-br-del="' + i + '" style="color:var(--danger)">移除</button></td></tr>';
     }).join('') + '</tbody></table>';
 }
-var BR_RG_KINDS = ['keyword', 'wxcode', 'miniapp', 'link'];
+var BR_RG_KINDS = ['keyword', 'wxcode', 'miniapp', 'link', 'name'];
 function brRgCell(r, i) {
   var hasRgKind = r.kinds.some(function(k) { return BR_RG_KINDS.indexOf(k) >= 0; });
   var names = {}; BR.rgs.forEach(function(g) { names[g.id] = g.name; });

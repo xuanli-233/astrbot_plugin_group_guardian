@@ -166,6 +166,19 @@ class ModerationMixin(ImageAuditMixin):
             event.stop_event()
             return
 
+        # 群名片 / 昵称打广告（name_guard.py）：先看发送者的名字
+        name_check = getattr(self, "_nm_check_message", None)
+        if callable(name_check):
+            try:
+                nm_handled, nm_notice = await name_check(event, group_id, user_id, user_name)
+            except Exception as e:
+                logger.warning(f"[GroupMgr] 检查群名片 / 昵称出错: {e}")
+                nm_handled, nm_notice = False, None
+            if nm_handled:
+                if nm_notice:
+                    yield event.plain_result(nm_notice)
+                return
+
         scan_forward = self._cfg("scan_forward_msg", True, group_id=group_id)
         fw_cards = {}   # 合并转发里的卡片（原始数据 + 摊平后的文字），链接管理用
         text, image_urls, has_forward = self._parse_message_chain(event, include_forward_content=scan_forward)

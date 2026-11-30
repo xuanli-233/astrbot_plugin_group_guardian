@@ -595,6 +595,12 @@
         "default": true,
         "hint": "踢人时勾选「拒绝此人再次加群」，对方无法再申请加入该群。QQ 群黑名单只能在 QQ 群设置里手动解除"
     },
+    "name_guard_enabled": {
+        "description": "名片 / 昵称检查：按规则组的名字规则处理用群名片 / 昵称打广告的人",
+        "type": "bool",
+        "default": true,
+        "hint": "规则写在 WebUI「拦截规则 → 规则组 → 名片 / 昵称」。成员发言、改群名片、入群、刷新群成员缓存时检查；命中后按规则组处理（改名片 / 踢人，踢之前先改名片 / 禁言 / 只提醒）。没有名字规则时什么也不做"
+    },
     "owner_at_blacklist_enabled": {
         "description": "群主 @成员 全群拉黑",
         "type": "bool",

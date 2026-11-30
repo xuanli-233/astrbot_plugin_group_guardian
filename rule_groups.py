@@ -10,6 +10,9 @@
   action     命中后：撤回（recall，默认开；关掉 = 只抄送到转发群提醒，消息留在群里）+ 可选禁言 mute_minutes 分钟
              + 可选群内提示（模板为空用全局模板；不撤回时不发）
   scope      生效的群（空 = 所有群）
+  names      群名片 / 昵称规则（写法同关键词），匹配群里显示的名字（有群名片看群名片，没有看昵称），
+             比对前先整理（name_guard.normalize_name：全角转半角、去掉空格符号表情、「①」「一二三」这类数字统一），
+             命中后的处理见 name_guard.py：重置群名片 / 踢人（被踢前总是先改名片）/ 禁言 / 只提醒
   codes      已拉黑的码（完全相同的码内容），在图片看板 / 码管理「拉黑该码」时选到这个组的。
              默认组的已拉黑码仍存在配置 wxcode_block_codes 里（码黑名单），不在这一列
 多个组按 sort 从小到大依次检查，第一个命中的组决定处理方式。
@@ -45,6 +48,7 @@ RG_KICK_DAYS_DEFAULT = 7
 RG_KICK_CONDS = {"kick_days": (3650, "入群天数"), "kick_groups": (500, "所在群数"), "kick_kicked": (1000, "被踢次数"),
                  "kick_left": (1000, "主动退群次数")}
 RG_KICK_MATCH = {"any": "满足任意一项", "all": "全部满足"}
+RG_NAME_CARD_MAX = 30
 DEFAULT_NOTICE = "[群管] {name} 的消息含违规内容，已撤回"
 
 
@@ -85,6 +89,8 @@ class RuleGroupMixin:
                 conn.execute("ALTER TABLE rule_groups ADD COLUMN cards TEXT NOT NULL DEFAULT '{}'")
             if "codes" not in cols:
                 conn.execute("ALTER TABLE rule_groups ADD COLUMN codes TEXT NOT NULL DEFAULT '[]'")
+            if "names" not in cols:
+                conn.execute("ALTER TABLE rule_groups ADD COLUMN names TEXT NOT NULL DEFAULT '[]'")
             has_default = conn.execute("SELECT 1 FROM rule_groups WHERE is_default=1").fetchone()
             if not has_default:
                 self._rg_migrate(conn)
@@ -141,6 +147,7 @@ class RuleGroupMixin:
             "keywords": load(row["keywords"], []), "code_rules": load(row["code_rules"], []),
             "apps": load(row["apps"], []),
             "codes": [str(x) for x in load(row["codes"], [])] if "codes" in row.keys() else [],
+            "names": [str(x) for x in load(row["names"], [])] if "names" in row.keys() else [],
             "cards": {
                 "group_card": str(cards.get("group_card") or "") if str(cards.get("group_card") or "") in RG_CARD_MODES else "",
                 "allow": [str(x) for x in (cards.get("allow") or []) if str(x).isdigit()],
@@ -159,6 +166,9 @@ class RuleGroupMixin:
                 "kick_groups": cond("kick_groups"), "kick_kicked": cond("kick_kicked"), "kick_left": cond("kick_left"),
                 "kick_match": str(action.get("kick_match") or "any") if str(action.get("kick_match") or "any") in RG_KICK_MATCH
                 else "any",
+                # 名片 / 昵称命中时：name_reset 把群名片改成 name_card（空 = 默认文字）；被踢前总是先改
+                "name_reset": bool(action.get("name_reset", True)),
+                "name_card": str(action.get("name_card") or ""),
             },
             "updated_at": int(row["updated_at"] or 0),
         }
@@ -179,6 +189,7 @@ class RuleGroupMixin:
             g["_apps"] = self._rg_compile_apps(g["apps"])
             g["_scope"] = set(g["scope"])
             g["_codes"] = set(g["codes"])
+            g["_names"] = self._rg_compile_names(g["names"])
             g["_card_allow"] = set(g["cards"]["allow"])
         self._rg_cache = groups
         return groups
@@ -346,11 +357,13 @@ class RuleGroupMixin:
         keywords = _as_list(data.get("keywords"))
         code_rules = _as_list(data.get("code_rules"))
         apps = [a[:RG_APP_MAX_LEN] for a in _as_list(data.get("apps"))]
-        for label, items in (("关键词", keywords), ("码内容规则", code_rules), ("小程序", apps)):
+        names = _as_list(data.get("names"))
+        for label, items in (("关键词", keywords), ("码内容规则", code_rules), ("小程序", apps), ("名片 / 昵称规则", names)):
             if len(items) > RG_MAX_RULES:
                 return None, f"{label}过多（每组上限 {RG_MAX_RULES} 条）", []
         errors = []
-        for kind, items, regex_only in (("keywords", keywords, False), ("code_rules", code_rules, True)):
+        for kind, items, regex_only in (("keywords", keywords, False), ("code_rules", code_rules, True),
+                                        ("names", names, False)):
             for rule in items:
                 err = self._validate_rule(rule, regex_only=regex_only)
                 if err:
@@ -421,15 +434,19 @@ class RuleGroupMixin:
         match = str(action.get("kick_match") or "any")
         if match not in RG_KICK_MATCH:
             return None, "踢人条件只能是：满足任意一项 / 全部满足", []
+        name_card = str(action.get("name_card") or "").strip()
+        if len(name_card) > RG_NAME_CARD_MAX:
+            return None, f"重置后的群名片太长（上限 {RG_NAME_CARD_MAX} 字）", []
         return {
             "name": name, "enabled": bool(data.get("enabled", True)), "scope": sorted(set(scope)),
-            "keywords": keywords, "code_rules": code_rules, "apps": apps,
+            "keywords": keywords, "code_rules": code_rules, "apps": apps, "names": names,
             "cards": {"group_card": card_mode, "allow": allow},
             "action": {"recall": bool(action.get("recall", True)),
                        "mute": bool(action.get("mute", False)), "mute_minutes": minutes,
                        "notice": bool(action.get("notice", False)),
                        "notice_template": str(action.get("notice_template", "") or "").strip()[:RG_TEMPLATE_MAX],
-                       "kick": kick, "kick_days": kick_days, **conds, "kick_match": match},
+                       "kick": kick, "kick_days": kick_days, **conds, "kick_match": match,
+                       "name_reset": bool(action.get("name_reset", True)), "name_card": name_card},
         }, "", []
 
     def _rg_save(self, data: dict, source: str = "WebUI", operator: str = "") -> Tuple[Optional[dict], str, list]:
@@ -443,7 +460,7 @@ class RuleGroupMixin:
         values = (fields["name"], int(fields["enabled"]), json.dumps(fields["scope"]),
                   json.dumps(fields["keywords"], ensure_ascii=False), json.dumps(fields["code_rules"], ensure_ascii=False),
                   json.dumps(fields["apps"], ensure_ascii=False), json.dumps(fields["action"], ensure_ascii=False),
-                  json.dumps(fields["cards"], ensure_ascii=False), now)
+                  json.dumps(fields["cards"], ensure_ascii=False), json.dumps(fields["names"], ensure_ascii=False), now)
         with self._storage._connect() as conn:
             if gid:
                 row = conn.execute("SELECT * FROM rule_groups WHERE id=?", (gid,)).fetchone()
@@ -452,7 +469,7 @@ class RuleGroupMixin:
                 if row["is_default"] and not fields["enabled"]:
                     return None, "默认组不能停用（码黑名单等撤回要用它的处理方式）；不想要它的规则可以清空", []
                 conn.execute("UPDATE rule_groups SET name=?, enabled=?, scope=?, keywords=?, code_rules=?, apps=?, "
-                             "action=?, cards=?, updated_at=? WHERE id=?", values + (gid,))
+                             "action=?, cards=?, names=?, updated_at=? WHERE id=?", values + (gid,))
                 op = "修改规则组"
             else:
                 count = conn.execute("SELECT COUNT(*) AS c FROM rule_groups").fetchone()["c"]
@@ -461,8 +478,8 @@ class RuleGroupMixin:
                 sort = conn.execute("SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM rule_groups WHERE is_default=0"
                                     ).fetchone()["s"]
                 cur = conn.execute(
-                    "INSERT INTO rule_groups(name, enabled, scope, keywords, code_rules, apps, action, cards, updated_at, "
-                    "sort, is_default) VALUES(?,?,?,?,?,?,?,?,?,?,0)", values + (sort,))
+                    "INSERT INTO rule_groups(name, enabled, scope, keywords, code_rules, apps, action, cards, names, "
+                    "updated_at, sort, is_default) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)", values + (sort,))
                 gid = int(cur.lastrowid)
                 op = "新建规则组"
             conn.commit()
@@ -611,6 +628,7 @@ class RuleGroupMixin:
             detail = (f"{group['name']}：关键词 {len(group['keywords'])} 条、码规则 {len(group['code_rules'])} 条、"
                       f"小程序 {len(group['apps'])} 个"
                       + (f"、拉黑的码 {len(group['codes'])} 个" if group.get("codes") else "")
+                      + (f"、名片 / 昵称规则 {len(group['names'])} 条" if group.get("names") else "")
                       + (f"、群名片（{RG_CARD_MODES[group['cards']['group_card']]}）" if group["cards"]["group_card"] else "")
                       + "；" + ("撤回、" if a.get("recall", True) else "不撤回（只抄送提醒）、")
                       + ("禁言 %d 分钟" % a["mute_minutes"] if a["mute"] else "不禁言")
@@ -636,10 +654,54 @@ class RuleGroupMixin:
             return "不看条件，命中就踢"
         return (" 且 " if a.get("kick_match") == "all" else " 或 ").join(parts)
 
+    def _rg_compile_names(self, names: List[str]) -> list:
+        """名片 / 昵称规则：普通文字和「=完全相同」先整理再比（和名字用同一套整理），re: 正则对原名字和整理后的都试。"""
+        norm = getattr(self, "_nm_normalize", None)
+        out = []
+        for rule in names:
+            if rule.lower().startswith("re:"):
+                regex = self._compile_regex_rule(rule[3:].strip())
+                if regex is not None:
+                    out.append(("regex", rule, regex))
+            elif rule.startswith("="):
+                value = rule[1:].strip()
+                value = norm(value) if callable(norm) else value.casefold()
+                if value:
+                    out.append(("exact", rule, value))
+            else:
+                value = norm(rule) if callable(norm) else rule.casefold()
+                if value:
+                    out.append(("contains", rule, value))
+        return out
+
+    def _rg_match_name(self, name: str, group_id: str = "") -> Tuple[Optional[dict], Optional[str]]:
+        """群里显示的名字（有群名片看群名片，没有看昵称）→ (命中的组, 命中的规则)。"""
+        raw = str(name or "").strip()
+        if not raw:
+            return None, None
+        norm = getattr(self, "_nm_normalize", None)
+        folded = norm(raw) if callable(norm) else raw.casefold()
+        for g in self._rg_applicable(group_id):
+            for kind, rule, value in g.get("_names") or []:
+                if kind == "regex":
+                    if value.search(raw) or (folded and value.search(folded)):
+                        return g, rule
+                elif kind == "exact":
+                    if folded == value:
+                        return g, rule
+                elif value in folded:
+                    return g, rule
+        return None, None
+
     def _rg_test(self, text: str = "", code: str = "", app: str = "", group_id: str = "", title: str = "",
-                 card_group: str = "") -> dict:
-        """WebUI 测试：分别返回文字、码内容、小程序、群名片命中的组和规则。card_group：群名片分享的群号。"""
+                 card_group: str = "", name: str = "") -> dict:
+        """WebUI 测试：分别返回文字、码内容、小程序、群名片、名字命中的组和规则。card_group：群名片分享的群号。"""
         out = {}
+        if str(name or "").strip():
+            g, rule = self._rg_match_name(name, group_id)
+            norm = getattr(self, "_nm_normalize", None)
+            out["name"] = {"group": g["name"], "rule": rule} if g else None
+            out["name_normalized"] = norm(name) if callable(norm) else ""
         if str(card_group or "").strip():
             g, rule = self._rg_match_card({"share_type": "group", "share_uin": str(card_group).strip()}, group_id)
             out["card"] = {"group": g["name"], "rule": rule} if g else None
