@@ -187,6 +187,12 @@ class OperationLogMixin:
         if not existed:
             self._op_log("加入黑名单", source=source, operator=operator, group_id=group_id,
                          target=uid, reason=reason)
+            hook = getattr(self, "_as_on_blacklisted", None)   # 关联账号提醒（assoc.py）
+            if callable(hook):
+                try:
+                    hook(uid, reason)
+                except Exception:
+                    pass
         return not existed
 
     def _bl_remove(self, user_id: str, reason: str = "", source: str = SOURCE_WEBUI, operator: str = "") -> bool:

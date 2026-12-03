@@ -8,12 +8,22 @@
 一张卡片只算一个链接（卡片解析出来的跳转地址）：卡片的原始 JSON 里还有电脑端地址、预览图、图标等，都不单独统计；
 电脑端地址等只用来检查黑名单（card_parse 的 alt_urls）。合并转发里的卡片同样处理（moderation.py 传进来）。
 
+标题历史（lk_titles）：同一个链接出现过的每个卡片标题（kind=card）和读到的网页标题（kind=web）各记一行，
+首次 / 最近出现时间和次数。收录时卡片没有标题、后来带上了的，lk_urls 的卡片标题马上更新；后来的卡片没写标题
+不会把已有的标题清掉（只用非空的字段更新）。链接本身被清理时它的标题历史一起删。
+
 每次出现记一行 lk_sends（时间、群、发送者、域名、链接、处理结果、带这个链接的消息原文、卡片的标题 / 描述 / 来源），
 保留 link_store_hours 小时（retention.py，默认 90 天）；lk_urls 记每个链接本身、最近一次带它的消息原文和卡片内容、读到的网页标题，不随记录清理。
 
 链接是什么内容，主要看「带它的消息原文」和「卡片里的标题 / 描述」（QQ 已经给出来了，不用访问网页）：很多页面限制
 浏览器标识、要在社交软件里登录才能打开，服务器去读标题读不到。读取网页标题只作为补充（默认手动）。
-按「域名」汇总：域名 = 主域名（a.b.example.com → example.com，x.com.cn → x.com.cn），详情里再分主机名和具体链接。
+汇总可以选归类方式（LK_LEVELS）：
+  domain 主域名（a.b.example.com → example.com，x.com.cn → x.com.cn）
+  sub    子域名：主域名再往下一级（qun.qq.com、docs.qq.com 分开，a.b.qq.com 归到 b.qq.com）
+  host   完整主机名
+  path   具体链接，只忽略 ? 后面的参数（同一个页面带不同参数算一个）
+非主域名的归类用 SQLite 自定义函数 lk_gk(...) 在查询里算，先按 domain 列（有索引）缩小范围。
+详情和「谁发过」（_lk_senders）都按同样的归类查：这个域名 / 子域名 / 链接有哪些人发过、各几次、在哪些群。
 
 拉黑（lk_lists）：
   block_domain  整个域名：主机名等于它或是它的子域名就撤回
@@ -95,6 +105,33 @@ def registrable_domain(host: str) -> str:
     if len(parts[-1]) == 2 and parts[-2] in _SECOND_LEVEL:
         return ".".join(parts[-3:])
     return ".".join(parts[-2:])
+
+
+LK_LEVELS = {"domain": "主域名", "sub": "子域名", "host": "完整主机名", "path": "链接（忽略参数）"}
+
+
+def group_key(level: str, host: str, url_key: str, domain: str) -> str:
+    """按归类方式算一条记录属于哪一组（见文件头 LK_LEVELS）。"""
+    host = str(host or "")
+    if level == "host":
+        return host
+    if level == "sub":
+        reg = domain or registrable_domain(host)
+        if not host or host == reg or not host.endswith("." + reg):
+            return host or reg
+        return host[:-len(reg) - 1].split(".")[-1] + "." + reg
+    if level == "path":
+        key = str(url_key or host)
+        return key.split("?", 1)[0].rstrip("/") or host
+    return domain or registrable_domain(host)
+
+
+def key_host(level: str, key: str) -> str:
+    """归类键 → 主机名（path 去掉路径部分和端口）。"""
+    key = str(key or "")
+    if level == "path":
+        key = key.split("/", 1)[0]
+    return key.split(":", 1)[0]
 
 
 def normalize_url(raw: str) -> Optional[Dict]:
@@ -254,6 +291,10 @@ class LinkGuardMixin:
                 "title_ts INTEGER NOT NULL DEFAULT 0, final_host TEXT NOT NULL DEFAULT '', first_ts INTEGER NOT NULL DEFAULT 0)"
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_lk_urls_domain ON lk_urls(domain)")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS lk_titles (url_hash TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, "
+                "first_ts INTEGER NOT NULL DEFAULT 0, last_ts INTEGER NOT NULL DEFAULT 0, times INTEGER NOT NULL DEFAULT 0, "
+                "PRIMARY KEY(url_hash, kind, title))")
             # 消息原文、卡片内容（后加的列，旧库补上）
             for table, cols in (("lk_sends", ("msg_text", "card_title", "card_desc", "card_source")),
                                 ("lk_urls", ("sample_text", "card_title", "card_desc", "card_source"))):
@@ -492,13 +533,42 @@ class LinkGuardMixin:
                 if msg:
                     conn.execute("UPDATE lk_urls SET sample_text=? WHERE url_hash=?", (msg, it["url_hash"]))
                 if any(card):
-                    conn.execute("UPDATE lk_urls SET card_title=?, card_desc=?, card_source=? WHERE url_hash=?",
-                                 (*card, it["url_hash"]))
+                    # 只用非空的字段更新：收录时没标题、后来带上了的马上补上；后来没写标题的不清掉已有的
+                    conn.execute("UPDATE lk_urls SET card_title=CASE WHEN ?!='' THEN ? ELSE card_title END, "
+                                 "card_desc=CASE WHEN ?!='' THEN ? ELSE card_desc END, "
+                                 "card_source=CASE WHEN ?!='' THEN ? ELSE card_source END WHERE url_hash=?",
+                                 (card[0], card[0], card[1], card[1], card[2], card[2], it["url_hash"]))
+                if card[0]:
+                    self._lk_title_seen(conn, it["url_hash"], "card", card[0], now)
             conn.commit()
         if fresh and self._lk_title_mode() == "auto":
             self._lk_queue_titles(fresh)
         self._lk_maybe_clean(now)
         return ids
+
+    @staticmethod
+    def _lk_title_seen(conn, url_hash: str, kind: str, title: str, now: int) -> None:
+        """记一次标题（同一个标题只累计次数、更新最近时间）。"""
+        conn.execute(
+            "INSERT INTO lk_titles(url_hash, kind, title, first_ts, last_ts, times) VALUES(?,?,?,?,?,1) "
+            "ON CONFLICT(url_hash, kind, title) DO UPDATE SET last_ts=MAX(last_ts, excluded.last_ts), times=times+1",
+            (str(url_hash), kind, str(title)[:LINK_CARD_MAX], int(now), int(now)))
+
+    def _lk_titles(self, hashes: List[str]) -> Dict[str, List[dict]]:
+        """这些链接的标题历史 {url_hash: [{kind, title, first_ts, last_ts, times}]}，最近出现的在前。"""
+        out: Dict[str, List[dict]] = {}
+        hashes = [h for h in hashes if h]
+        if not hashes:
+            return out
+        with self._storage._connect() as conn:
+            for i in range(0, len(hashes), 500):
+                part = hashes[i:i + 500]
+                for r in conn.execute(f"SELECT * FROM lk_titles WHERE url_hash IN ({','.join('?' * len(part))}) "
+                                      "ORDER BY last_ts DESC", part):
+                    out.setdefault(r["url_hash"], []).append({
+                        "kind": r["kind"], "title": r["title"], "first_ts": int(r["first_ts"] or 0),
+                        "last_ts": int(r["last_ts"] or 0), "times": int(r["times"] or 0)})
+        return out
 
     def _lk_maybe_clean(self, now: Optional[int] = None) -> None:
         now = int(now or time.time())
@@ -518,6 +588,7 @@ class LinkGuardMixin:
             n = conn.execute("DELETE FROM lk_sends WHERE ts < ?", (cutoff,)).rowcount
             conn.execute("DELETE FROM lk_urls WHERE first_ts < ? AND url_hash NOT IN (SELECT DISTINCT url_hash FROM lk_sends)",
                          (cutoff,))
+            conn.execute("DELETE FROM lk_titles WHERE url_hash NOT IN (SELECT url_hash FROM lk_urls)")
             conn.commit()
         return int(n or 0)
 
@@ -643,6 +714,8 @@ class LinkGuardMixin:
             conn.execute("UPDATE lk_urls SET title=?, title_state=?, title_error=?, title_ts=?, final_host=? WHERE url_hash=?",
                          (title, state, error[:200], int(time.time()), final_host if final_host != row["host"] else "",
                           str(url_hash)))
+            if title:
+                self._lk_title_seen(conn, str(url_hash), "web", title, int(time.time()))
             conn.commit()
         return {"state": state, "title": title, "error": error,
                 "final_host": final_host if final_host != row["host"] else ""}
@@ -699,10 +772,42 @@ class LinkGuardMixin:
                 return "partial"
         return ""
 
+    @staticmethod
+    def _lk_register(conn) -> None:
+        try:
+            conn.create_function("lk_gk", 4, group_key, deterministic=True)
+        except TypeError:   # 老版本 sqlite3 没有 deterministic 参数
+            conn.create_function("lk_gk", 4, group_key)
+
+    @staticmethod
+    def _lk_level(level) -> str:
+        return level if level in LK_LEVELS else "domain"
+
+    def _lk_key_where(self, level: str, key: str) -> Tuple[str, list]:
+        """某个归类键的查询条件（要 LEFT JOIN lk_urls u）。主域名直接用 domain 列；其它先用 domain 列缩小范围。"""
+        key = str(key or "").strip().lower()
+        if level == "domain":
+            return "s.domain=?", [key]
+        dom = registrable_domain(key_host(level, key))
+        return (f"s.domain=? AND lk_gk('{level}', s.host, COALESCE(u.url_key, s.host), s.domain)=?", [dom, key])
+
+    def _lk_key_state(self, level: str, key: str) -> str:
+        if level == "path":
+            state, _entry = self._lk_check({"host": key_host(level, key), "key": key})
+            if state:
+                return state
+            sets = self._lk_sets()   # 拉黑了这个页面带参数的某些链接
+            for k in list(sets["block_url"]) + list(sets["block_prefix"]):
+                if k.split("?", 1)[0].rstrip("/") == key:
+                    return "partial"
+            return ""
+        return self._lk_domain_state(key)
+
     def _lk_stats(self, days: int = 7, keyword: str = "", group_id: str = "", by: str = "domain",
-                  page: int = 1, page_size: int = 50, sort: str = "count") -> Tuple[List[dict], int]:
-        """按域名（或「域名 + 人」）汇总最近 days 天。keyword 匹配域名、链接、消息原文、卡片内容、标题、QQ 号、昵称。"""
+                  page: int = 1, page_size: int = 50, sort: str = "count", level: str = "domain") -> Tuple[List[dict], int]:
+        """按归类（level）汇总最近 days 天（by=user 时再按人分行）。keyword 匹配域名、链接、消息原文、卡片内容、标题、QQ 号、昵称。"""
         self._lk_init_db()
+        level = self._lk_level(level)
         days = min(max(int(days or 7), 1), self._lk_store_days())
         where, args = ["s.ts>=?"], [int(time.time()) - days * 86400]
         if group_id:
@@ -714,17 +819,19 @@ class LinkGuardMixin:
             where.append("(s.domain LIKE ? OR u.url LIKE ? OR u.title LIKE ? OR s.msg_text LIKE ? OR s.card_title LIKE ? "
                          "OR s.card_desc LIKE ? OR s.user_id=? OR s.user_name LIKE ?)")
             args += [like, like, like, like, like, like, keyword, like]
-        group_by = "s.domain, s.user_id" if by == "user" else "s.domain"
+        gk = "s.domain" if level == "domain" else f"lk_gk('{level}', s.host, COALESCE(u.url_key, s.host), s.domain)"
+        group_by = "gkey, s.user_id" if by == "user" else "gkey"
         cond = " AND ".join(where)
         join = "FROM lk_sends s LEFT JOIN lk_urls u ON u.url_hash = s.url_hash"
         page = max(1, int(page or 1))
         page_size = min(max(int(page_size or 50), 1), 200)
         order = self.LK_SORTS.get(str(sort or ""), self.LK_SORTS["count"])
         with self._storage._connect() as conn:
-            total = int(conn.execute(f"SELECT COUNT(*) AS c FROM (SELECT 1 {join} WHERE {cond} GROUP BY {group_by})",
+            self._lk_register(conn)
+            total = int(conn.execute(f"SELECT COUNT(*) AS c FROM (SELECT {gk} AS gkey {join} WHERE {cond} GROUP BY {group_by})",
                                      args).fetchone()["c"] or 0)
             rows = conn.execute(
-                f"SELECT s.domain, COUNT(*) AS total, SUM(s.outcome='rule') AS ruled, "
+                f"SELECT {gk} AS gkey, MAX(s.domain) AS domain, COUNT(*) AS total, SUM(s.outcome='rule') AS ruled, "
                 f"COUNT(DISTINCT s.url_hash) AS urls, COUNT(DISTINCT s.host) AS hosts, "
                 f"COUNT(DISTINCT s.group_id) AS groups, COUNT(DISTINCT s.user_id) AS users, "
                 f"MAX(s.ts) AS last_ts, MIN(s.ts) AS first_ts, MAX(s.user_id) AS user_id, MAX(s.user_name) AS user_name, "
@@ -732,33 +839,48 @@ class LinkGuardMixin:
                 f"{join} WHERE {cond} GROUP BY {group_by} ORDER BY {order} LIMIT ? OFFSET ?",
                 args + [page_size, (page - 1) * page_size]).fetchall()
         return [{
-            "domain": r["domain"], "total": int(r["total"] or 0), "ruled": int(r["ruled"] or 0),
+            "key": r["gkey"], "level": level, "domain": r["domain"], "total": int(r["total"] or 0), "ruled": int(r["ruled"] or 0),
             "urls": int(r["urls"] or 0), "hosts": int(r["hosts"] or 0), "groups": int(r["groups"] or 0),
             "users": int(r["users"] or 0), "first_ts": int(r["first_ts"] or 0), "last_ts": int(r["last_ts"] or 0),
             "user_id": r["user_id"] if by == "user" else "", "user_name": r["user_name"] if by == "user" else "",
-            "title": r["title"] or "", "state": self._lk_domain_state(r["domain"]),
+            "title": r["title"] or "", "state": self._lk_key_state(level, r["gkey"]),
         } for r in rows], total
 
-    def _lk_detail(self, domain: str, user_id: str = "", limit: int = 100) -> dict:
-        """某个域名：它下面的每个链接（次数、消息原文 / 卡片内容、标题、名单状态）、所在的群、最近的发送记录。"""
+    def _lk_detail(self, domain: str, user_id: str = "", limit: int = 100, level: str = "domain") -> dict:
+        """某个归类（主域名 / 子域名 / 主机名 / 链接）：下面的每个链接（次数、消息原文 / 卡片内容、标题、名单状态）、
+        子域名分布、谁发过、所在的群、最近的发送记录。domain 参数是归类键（level=domain 时就是主域名）。"""
         self._lk_init_db()
-        domain = str(domain or "").strip().lower()
+        level = self._lk_level(level)
+        key = str(domain or "").strip().lower()
+        domain = registrable_domain(key_host(level, key)) if level != "domain" else key
+        kwhere, kargs = self._lk_key_where(level, key)
         uwhere, uargs = ("AND s.user_id=?", [str(user_id)]) if user_id else ("", [])
+        uwhere, uargs = f"{kwhere} {uwhere}", kargs + uargs
         with self._storage._connect() as conn:
+            self._lk_register(conn)
             urls = conn.execute(
                 f"SELECT u.url_hash, u.url, u.url_key, u.host, u.title, u.title_state, u.title_error, u.final_host, "
                 f"u.sample_text, u.card_title, u.card_desc, u.card_source, "
                 f"COUNT(*) AS total, COUNT(DISTINCT s.user_id) AS users, COUNT(DISTINCT s.group_id) AS groups, "
                 f"SUM(s.outcome='rule') AS ruled, MAX(s.ts) AS last_ts FROM lk_sends s "
-                f"JOIN lk_urls u ON u.url_hash = s.url_hash WHERE s.domain=? {uwhere} "
-                f"GROUP BY u.url_hash ORDER BY total DESC, last_ts DESC LIMIT 200", [domain] + uargs).fetchall()
+                f"JOIN lk_urls u ON u.url_hash = s.url_hash WHERE {uwhere} "
+                f"GROUP BY u.url_hash ORDER BY total DESC, last_ts DESC LIMIT 200", uargs).fetchall()
             groups = conn.execute(
                 f"SELECT s.group_id, COUNT(*) AS total, COUNT(DISTINCT s.user_id) AS users FROM lk_sends s "
-                f"WHERE s.domain=? {uwhere} GROUP BY s.group_id ORDER BY total DESC", [domain] + uargs).fetchall()
+                f"LEFT JOIN lk_urls u ON u.url_hash = s.url_hash "
+                f"WHERE {uwhere} GROUP BY s.group_id ORDER BY total DESC", uargs).fetchall()
             sends = conn.execute(
                 f"SELECT s.*, u.url FROM lk_sends s LEFT JOIN lk_urls u ON u.url_hash = s.url_hash "
-                f"WHERE s.domain=? {uwhere} ORDER BY s.ts DESC, s.id DESC LIMIT ?",
-                [domain] + uargs + [min(max(int(limit), 1), 500)]).fetchall()
+                f"WHERE {uwhere} ORDER BY s.ts DESC, s.id DESC LIMIT ?",
+                uargs + [min(max(int(limit), 1), 500)]).fetchall()
+            # 下一级：主域名看子域名分布，子域名看主机名分布，主机名看具体链接（忽略参数）
+            child = {"domain": "sub", "sub": "host", "host": "path"}.get(level)
+            children = conn.execute(
+                f"SELECT lk_gk('{child}', s.host, COALESCE(u.url_key, s.host), s.domain) AS k, COUNT(*) AS total, "
+                f"COUNT(DISTINCT s.user_id) AS users FROM lk_sends s LEFT JOIN lk_urls u ON u.url_hash = s.url_hash "
+                f"WHERE {uwhere} GROUP BY k ORDER BY total DESC LIMIT 50", uargs).fetchall() if child else []
+        senders = self._lk_senders(level, key, user_id="", limit=20) if not user_id else None
+        history = self._lk_titles([r["url_hash"] for r in urls])
         url_items = []
         for r in urls:
             state, entry = self._lk_check({"host": r["host"], "key": r["url_key"]})
@@ -770,6 +892,7 @@ class LinkGuardMixin:
                 "card_source": r["card_source"], "total": int(r["total"] or 0),
                 "users": int(r["users"] or 0), "groups": int(r["groups"] or 0), "ruled": int(r["ruled"] or 0),
                 "last_ts": int(r["last_ts"] or 0), "state": state, "entry": entry,
+                "titles": history.get(r["url_hash"], []),
             })
         lists = self._lk_lists()
         suffix = "." + domain
@@ -783,6 +906,10 @@ class LinkGuardMixin:
             return out
 
         return {
+            "key": key, "level": level, "level_label": LK_LEVELS[level], "key_state": self._lk_key_state(level, key),
+            "children": [{"key": r["k"], "level": child, "total": int(r["total"] or 0), "users": int(r["users"] or 0)}
+                         for r in children] if len(children) > 1 or (children and children[0]["k"] != key) else [],
+            "child_level": child or "", "child_label": LK_LEVELS.get(child or "", ""), "senders": senders,
             "domain": domain, "state": self._lk_domain_state(domain), "store_days": self._lk_store_days(),
             "title_mode": self._lk_title_mode(), "urls": url_items,
             "rules": mine("block_domain") + mine("block_url") + mine("allow_domain"),
@@ -796,6 +923,41 @@ class LinkGuardMixin:
                       for r in sends],
         }
 
+    def _lk_senders(self, level: str = "domain", key: str = "", url_hash: str = "", user_id: str = "",
+                    limit: int = 200) -> dict:
+        """谁发过：某个归类键（或某一个具体链接 url_hash）的发送人，按次数排；保留期内全部记录。"""
+        self._lk_init_db()
+        level = self._lk_level(level)
+        if url_hash:
+            where, args = "s.url_hash=?", [str(url_hash)]
+        else:
+            where, args = self._lk_key_where(level, key)
+        with self._storage._connect() as conn:
+            self._lk_register(conn)
+            total = int(conn.execute(
+                f"SELECT COUNT(DISTINCT s.user_id) AS c FROM lk_sends s LEFT JOIN lk_urls u ON u.url_hash = s.url_hash "
+                f"WHERE {where}", args).fetchone()["c"] or 0)
+            rows = conn.execute(
+                f"SELECT s.user_id, MAX(s.user_name) AS user_name, COUNT(*) AS total, COUNT(DISTINCT s.group_id) AS groups, "
+                f"COUNT(DISTINCT s.url_hash) AS urls, SUM(s.outcome='rule') AS ruled, SUM(s.outcome='notify') AS notified, "
+                f"MIN(s.ts) AS first_ts, MAX(s.ts) AS last_ts, GROUP_CONCAT(DISTINCT s.group_id) AS group_ids "
+                f"FROM lk_sends s LEFT JOIN lk_urls u ON u.url_hash = s.url_hash WHERE {where} "
+                f"GROUP BY s.user_id ORDER BY total DESC, last_ts DESC LIMIT ?", args + [min(max(int(limit), 1), 500)]).fetchall()
+            url = conn.execute("SELECT url FROM lk_urls WHERE url_hash=?", (str(url_hash),)).fetchone() if url_hash else None
+        black = getattr(self, "_user_black_set", None) or set()
+        exempt = getattr(self, "_is_blacklist_exempt", None)
+        return {
+            "level": level, "key": key, "url_hash": url_hash, "url": url["url"] if url else "", "total": total,
+            "store_days": self._lk_store_days(),
+            "items": [{"user_id": r["user_id"], "user_name": r["user_name"] or "", "total": int(r["total"] or 0),
+                       "groups": int(r["groups"] or 0), "urls": int(r["urls"] or 0), "ruled": int(r["ruled"] or 0),
+                       "notified": int(r["notified"] or 0), "first_ts": int(r["first_ts"] or 0),
+                       "last_ts": int(r["last_ts"] or 0),
+                       "group_ids": sorted({g for g in str(r["group_ids"] or "").split(",") if g}),
+                       "blacklisted": r["user_id"] in black,
+                       "protected": bool(callable(exempt) and exempt(r["user_id"]))} for r in rows],
+        }
+
     def _lk_user(self, user_id: str, limit: int = 30) -> dict:
         """某个人发过的链接（保留期内）：按域名汇总 + 最近的记录。群成员查找用。"""
         self._lk_init_db()
@@ -805,6 +967,21 @@ class LinkGuardMixin:
                 "SELECT domain, COUNT(*) AS total, SUM(outcome='rule') AS ruled, COUNT(DISTINCT group_id) AS groups, "
                 "COUNT(DISTINCT url_hash) AS urls, MAX(ts) AS last_ts FROM lk_sends WHERE user_id=? "
                 "GROUP BY domain ORDER BY total DESC, last_ts DESC LIMIT 100", (uid,)).fetchall()
+            links = conn.execute(
+                "SELECT s.url_hash, MAX(u.url) AS url, MAX(s.host) AS host, MAX(s.domain) AS domain, COUNT(*) AS total, "
+                "SUM(s.outcome='rule') AS ruled, COUNT(DISTINCT s.group_id) AS groups, MAX(s.ts) AS last_ts, "
+                "MAX(CASE WHEN u.card_title != '' THEN u.card_title ELSE u.title END) AS title, MAX(s.form) AS form, "
+                "MAX(u.url_key) AS url_key "
+                "FROM lk_sends s LEFT JOIN lk_urls u ON u.url_hash = s.url_hash WHERE s.user_id=? "
+                "GROUP BY s.url_hash ORDER BY last_ts DESC LIMIT 200", (uid,)).fetchall()
+            others = {}
+            hashes = [r["url_hash"] for r in links]
+            for i in range(0, len(hashes), 500):
+                part = hashes[i:i + 500]
+                for r in conn.execute(
+                        f"SELECT url_hash, COUNT(DISTINCT user_id) AS n FROM lk_sends WHERE url_hash IN ({','.join('?' * len(part))}) "
+                        f"AND user_id != ? GROUP BY url_hash", part + [uid]):
+                    others[r["url_hash"]] = int(r["n"] or 0)
             recent = conn.execute(
                 "SELECT s.ts, s.group_id, s.domain, s.outcome, s.msg_text, s.form, u.url, "
                 "CASE WHEN s.card_title != '' THEN s.card_title ELSE u.title END AS title FROM lk_sends s "
@@ -815,6 +992,12 @@ class LinkGuardMixin:
             "domains": [{"domain": r["domain"], "total": int(r["total"] or 0), "ruled": int(r["ruled"] or 0),
                          "groups": int(r["groups"] or 0), "urls": int(r["urls"] or 0), "last_ts": int(r["last_ts"] or 0),
                          "state": self._lk_domain_state(r["domain"])} for r in domains],
+            "links": [{"url_hash": r["url_hash"], "url": r["url"] or "", "host": r["host"], "domain": r["domain"],
+                       "total": int(r["total"] or 0), "ruled": int(r["ruled"] or 0), "groups": int(r["groups"] or 0),
+                       "last_ts": int(r["last_ts"] or 0), "title": r["title"] or "", "form": r["form"] or "text",
+                       "others": others.get(r["url_hash"], 0),
+                       "state": self._lk_check({"host": r["host"], "key": r["url_key"] or ""})[0]}
+                      for r in links],
             "recent": [{"ts": r["ts"], "group_id": r["group_id"], "domain": r["domain"], "url": r["url"] or "",
                         "title": r["title"] or "", "msg_text": r["msg_text"] or "", "outcome": r["outcome"],
                         "form": r["form"] or "text",

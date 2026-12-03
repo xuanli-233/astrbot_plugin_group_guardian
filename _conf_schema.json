@@ -595,6 +595,18 @@
         "default": true,
         "hint": "踢人时勾选「拒绝此人再次加群」，对方无法再申请加入该群。QQ 群黑名单只能在 QQ 群设置里手动解除"
     },
+    "assoc_alert_enabled": {
+        "description": "关联账号提醒：有人被拉黑时，找出和他发过完全相同链接 / 码 / 小程序的其他账号并提醒",
+        "type": "bool",
+        "default": true,
+        "hint": "只提醒不处理。在 WebUI「踢人与黑名单 → 关联账号提醒」查看并一键处理；转发群勾选「关联账号提醒」会收到消息"
+    },
+    "assoc_max_share": {
+        "description": "关联账号提醒：同一个内容发过的人超过这么多就不算关联",
+        "type": "int",
+        "default": 20,
+        "hint": "太多人发过的多半是正常链接（大家都会转的），不算关联。范围 2–1000"
+    },
     "name_guard_enabled": {
         "description": "名片 / 昵称检查：按规则组的名字规则处理用群名片 / 昵称打广告的人",
         "type": "bool",

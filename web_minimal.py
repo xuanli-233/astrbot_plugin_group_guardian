@@ -76,7 +76,7 @@ MINIMAL_CONFIG_KEYS = (
     "code_limit_warn_enabled", "code_limit_warn_template", "code_limit_count_by", "code_store_enabled", "code_image_max_kb",
     "code_store_ttl_hours", "code_stats_keep_days", "code_stats_keep_hours",
     "link_store_hours", "miniapp_store_hours", "log_image_hours", "leave_log_image_hours",
-    "directory_group_ttl", "directory_member_ttl", "name_guard_enabled",
+    "directory_group_ttl", "directory_member_ttl", "name_guard_enabled", "assoc_alert_enabled", "assoc_max_share",
     "live_log_enabled", "live_log_show_text", "live_log_size",
     "code_board_enabled", "code_board_size",
     "auto_accept_friend_enabled", "auto_accept_friend_scope", "auto_accept_invite_enabled",
@@ -585,6 +585,28 @@ class MinimalWebMixin:
         )
         return jsonify({"status": "success", "data": data})
 
+    async def _web_minimal_assoc_alerts(self):
+        """关联账号提醒（assoc.py）。state=open 只看没处理的，all 全部。"""
+        state = str(quart_request.args.get("state", "") or "open")
+        return jsonify({"status": "success", "data": self._as_alerts(state=state)})
+
+    async def _web_minimal_assoc_handle(self):
+        data = await self._minimal_body()
+        err = self._as_handle(self._safe_int(data.get("id"), 0), str(data.get("state") or ""),
+                              note=str(data.get("note") or ""), **self._web_log())
+        if err:
+            return self._minimal_error(err)
+        return jsonify({"status": "success", "data": self._as_alerts()})
+
+    async def _web_minimal_assoc_user(self):
+        """现查某人的关联账号（成员档案用）：他发过的完全相同的链接 / 码 / 小程序还有谁发过。"""
+        uid = str(quart_request.args.get("user_id", "") or "").strip()
+        if not uid.isdigit():
+            return self._minimal_error("QQ 号不对")
+        import asyncio
+        data = await asyncio.get_running_loop().run_in_executor(None, self._as_find, uid)
+        return jsonify({"status": "success", "data": data})
+
     async def _web_minimal_names_preview(self):
         """按规则组的名片 / 昵称规则把所有群的成员缓存过一遍，只列出，不处理（name_guard.py）。"""
         return jsonify({"status": "success", "data": self._nm_preview()})
@@ -959,13 +981,16 @@ class MinimalWebMixin:
         args = quart_request.args
         by = "user" if str(args.get("by", "")) == "user" else "domain"
         sort = str(args.get("sort", "") or "count")
+        level = str(args.get("level", "") or "domain")
         items, total = self._lk_stats(
             days=self._safe_int(args.get("days", 7), 7), keyword=str(args.get("keyword", "") or ""),
             group_id=str(args.get("group_id", "") or "").strip(), by=by, sort=sort,
             page=self._safe_int(args.get("page", 1), 1), page_size=self._safe_int(args.get("page_size", 50), 50),
+            level=level,
         )
         return jsonify({"status": "success", "data": {
             "items": items, "total": total, "by": by, "sort": sort if sort in self.LK_SORTS else "count",
+            "level": self._lk_level(level),
             "store_days": self._lk_store_days(), "store_enabled": bool(self._cfg("link_store_enabled", True)),
             "guard_enabled": bool(self._cfg("link_guard_enabled", True)), "title_mode": self._lk_title_mode(),
             "lists": self._lk_lists(),
@@ -977,7 +1002,17 @@ class MinimalWebMixin:
         if not domain:
             return self._minimal_error("缺少域名")
         return jsonify({"status": "success", "data": self._lk_detail(
-            domain, user_id=str(args.get("user_id", "") or "").strip())})
+            domain, user_id=str(args.get("user_id", "") or "").strip(), level=str(args.get("level", "") or "domain"))})
+
+    async def _web_minimal_links_senders(self):
+        """谁发过某个域名 / 子域名 / 主机 / 链接（level + key），或某一个具体链接（url_hash）。"""
+        args = quart_request.args
+        key, url_hash = str(args.get("key", "") or "").strip(), str(args.get("url_hash", "") or "").strip()
+        if not key and not url_hash:
+            return self._minimal_error("缺少域名或链接")
+        return jsonify({"status": "success", "data": self._lk_senders(
+            level=str(args.get("level", "") or "domain"), key=key, url_hash=url_hash,
+            limit=self._safe_int(args.get("limit", 200), 200))})
 
     async def _web_minimal_links_list(self):
         data = await self._minimal_body()

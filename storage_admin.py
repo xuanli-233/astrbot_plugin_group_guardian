@@ -39,7 +39,8 @@ SA_IMAGE_DIRS = {
 }
 # 类别：key → (名称, 说明, [(表, 时间列 or None)], 图片目录 or None, 能否按天删除, 自动清理的配置说明)
 SA_CATEGORIES: List[Tuple[str, str, str, List[Tuple[str, Optional[str]]], Optional[str], bool]] = [
-    ("links", "链接记录", "每次发链接的记录、链接本身和读到的标题", [("lk_sends", "ts"), ("lk_urls", None)], None, True),
+    ("links", "链接记录", "每次发链接的记录、链接本身、读到的标题和标题历史",
+     [("lk_sends", "ts"), ("lk_urls", None), ("lk_titles", None)], None, True),
     ("miniapps", "小程序记录", "每次发小程序的记录、小程序和标题内容",
      [("mp_sends", "ts"), ("mp_apps", None), ("mp_contents", None), ("mp_aliases", None)], None, True),
     ("codes", "码发送记录与图片", "每次发码的记录、原图和码的裁剪图", [("code_sends", "ts"), ("code_images", None)],
@@ -305,6 +306,8 @@ class StorageAdminMixin:
                 delete("DELETE FROM lk_sends WHERE ts < ?", (cutoff,))
                 if "lk_urls" in tables:
                     delete("DELETE FROM lk_urls WHERE url_hash NOT IN (SELECT DISTINCT url_hash FROM lk_sends)")
+                if "lk_titles" in tables:
+                    delete("DELETE FROM lk_titles WHERE url_hash NOT IN (SELECT url_hash FROM lk_urls)")
             elif key == "miniapps" and "mp_sends" in tables:
                 delete("DELETE FROM mp_sends WHERE ts < ?", (cutoff,))
                 if "mp_contents" in tables:

@@ -569,6 +569,22 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","P
     .rg-presets .btn{font-size:12px;padding:3px 8px}
     .rg-dirty{color:var(--warning);font-size:12px;font-weight:500}
     .modal.modal-wide{width:860px}
+    .as-badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:var(--danger);color:#fff;font-size:12px;line-height:18px;text-align:center;vertical-align:middle}
+    .as-alert{border-top:1px solid var(--border);padding:10px 16px}
+    .as-alert.done{opacity:.6}
+    .as-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+    .as-acts{display:flex;gap:6px}
+    .as-shared{font-size:12px;margin:1px 0}
+    a.lk-ppl{color:inherit;text-decoration:underline dotted;cursor:pointer}
+    a.lk-ppl:hover{color:var(--primary)}
+    .lk-children{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+    .lk-children .lk-child{cursor:pointer;text-decoration:none}
+    .lk-children .lk-child:hover{border-color:var(--primary);color:var(--primary)}
+    .lk-senders{display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:8px;font-size:13px}
+    .lk-sender{white-space:nowrap}
+    details.lk-hist{margin-top:4px;font-size:12px}
+    details.lk-hist summary{cursor:pointer;color:var(--text-muted)}
+    details.lk-hist>div{margin:2px 0 0 12px}
     .rg-kick-cond{border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;margin:0 0 10px;background:var(--bg-secondary)}
     .rg-kick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px}
     .rg-kc{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 6px;border-radius:6px;border:1px solid transparent}
@@ -1211,7 +1227,9 @@ body.bs-full #tab-bigscreen{padding:20px 24px;min-height:100vh;box-sizing:border
           <div class="card">
             <div class="card-header"><h2>域名统计</h2><span class="rules-subtle" id="lkCount"></span></div>
             <div class="mn-body" style="padding-bottom:8px"><div class="mn-row" style="flex-wrap:wrap;gap:6px">
-              <select class="input-sm" id="lkBy" style="width:170px"><option value="domain">每个域名一行</option><option value="user">每个域名每个人一行</option></select>
+              <select class="input-sm" id="lkLevel" style="width:210px" title="按什么归类：同一个主域名下的不同子域名（如 qun.qq.com、docs.qq.com）可以分开看">
+                <option value="domain">按主域名（qq.com）</option><option value="sub">按子域名（qun.qq.com）</option><option value="host">按完整主机名</option><option value="path">按链接（忽略 ? 后参数）</option></select>
+              <select class="input-sm" id="lkBy" style="width:170px"><option value="domain">每项一行</option><option value="user">每项每个人一行</option></select>
               <select class="input-sm" id="lkDaysSel" style="width:120px"><option value="1">最近 1 天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option><option value="3650">全部保留的</option></select>
               <select class="input-sm" id="lkGroup" style="width:180px"><option value="">所有群</option></select>
               <select class="input-sm" id="lkSort" style="width:160px"><option value="count">出现次数多的在前</option><option value="users">发送人数多的在前</option><option value="urls">不同链接多的在前</option><option value="recent">最近出现的在前</option></select>
@@ -1666,6 +1684,13 @@ body.bs-full #tab-bigscreen{padding:20px 24px;min-height:100vh;box-sizing:border
               <p class="mn-hint">次数填 1 = 一退群就拉黑。按「退群记录」计次（所有群合计，被踢不算），关闭退群记录时只能按 1 次处理。</p>
             </div>
           </div>
+        </div>
+        <div class="card" id="asCard">
+          <div class="card-header"><h2>关联账号提醒 <span class="as-badge" id="asBadge"></span></h2>
+            <div class="header-actions"><select class="input-sm" id="asState" style="width:120px"><option value="open">没处理的</option><option value="all">全部</option></select>
+              <button class="btn btn-ghost btn-sm" id="btnAsReload">刷新</button></div></div>
+          <div class="mn-body" style="padding-bottom:0"><p class="mn-hint" id="asHint">有人被拉黑时（手动、规则组、群主 @拉黑……任何途径），自动找出和他发过<b>完全相同</b>的链接（含参数）、码、小程序内容、但还没拉黑的其他账号——多个小号群发同一条广告时很有用。只提醒，确认后在这里一键处理。</p></div>
+          <div id="asList"><p class="empty">加载中...</p></div>
         </div>
         <div class="card">
           <div class="card-header"><h2>群主 @成员 全群拉黑</h2><span class="rules-subtle" id="obCount"></span></div>
@@ -5809,11 +5834,12 @@ async function loadLinks(page) {
   $('#lkTitleMode').value = mnCfg('link_title_mode') || 'manual';
   var g = $('#lkGroup');
   if (g.options.length !== mnGroups().length + 1) g.innerHTML = mnGroupOptions(g.value, '所有群');
+  if (!LK.levelInit) { LK.levelInit = true; var lv = ls.getItem('gg_lk_level'); if (lv && LK_LEVEL_LABEL[lv]) $('#lkLevel').value = lv; }
   await lkLoadStats();
 }
 async function lkLoadStats() {
   var ep = beginLoad('lk-stats');
-  var res = await safeGet('minimal/links', { by: $('#lkBy').value, sort: $('#lkSort').value, days: $('#lkDaysSel').value,
+  var res = await safeGet('minimal/links', { level: $('#lkLevel').value, by: $('#lkBy').value, sort: $('#lkSort').value, days: $('#lkDaysSel').value,
     group_id: $('#lkGroup').value, keyword: $('#lkKeyword').value.trim(), page: LK.page, page_size: LK.pageSize });
   if (!isCurrentLoad('lk-stats', ep)) return;
   if (isApiError(res)) { $('#lkTable').innerHTML = '<p class="empty">' + esc(mnErr(res)) + '</p>'; return; }
@@ -5827,14 +5853,17 @@ async function lkLoadStats() {
     if (byUser) sub.push(esc(it.user_name || it.user_id));
     sub.push('<b>' + it.total + '</b> 次');
     if (it.ruled) sub.push('<span style="color:var(--danger)">撤回 ' + it.ruled + '</span>');
-    sub.push(it.urls + ' 个链接 · ' + it.users + ' 人 / ' + it.groups + ' 群');
+    sub.push(it.urls + ' 个链接 · <a href="javascript:void(0)" class="lk-ppl" data-lk-senders="' + i + '" title="看看哪些人发过">' + it.users + ' 人</a> / ' + it.groups + ' 群');
     sub.push(esc(mnTime(it.last_ts)));
+    var key = it.key || it.domain;
     return '<div class="split-item" data-lk-open="' + i + '"><div class="si-main">' +
-      '<div class="si-title" style="word-break:break-all">' + esc(it.domain) + ' ' + lkStateTag(it.state) + '</div>' +
+      '<div class="si-title" style="word-break:break-all">' + esc(key) + ' ' + lkStateTag(it.state) +
+      (it.level && it.level !== 'domain' && it.domain && it.domain !== key ? ' <span class="mn-hint">' + esc(it.domain) + '</span>' : '') + '</div>' +
       (it.title ? '<div class="si-sub" title="卡片标题（没有卡片时是读到的网页标题）">「' + esc(it.title) + '」</div>' : '') +
       '<div class="si-sub">' + sub.join(' · ') + '</div></div></div>';
   }).join('') : '<div class="split-empty">' + (!d.guard_enabled ? '链接识别已关闭（下方「设置」）' : (d.store_enabled ? '这段时间没有出现链接' : '链接记录已关闭（下方「设置」）')) + '</div>';
   lkMarkSel();
+  try { ls.setItem('gg_lk_level', $('#lkLevel').value); } catch (e) { /* 忽略 */ }
   $('#lkPager').innerHTML = renderPager(LK.page, LK.pageSize, d.total || 0, 'lk') + '<span class="mn-hint">记录保留 ' + d.store_days + ' 天</span>';
   bindPager($('#lkPager'));
 }
@@ -5846,7 +5875,7 @@ function lkMarkSel() {
   var s = LK.sel || {};
   $$('#lkTable [data-lk-open]').forEach(function(el) {
     var it = LK.items[Number(el.getAttribute('data-lk-open'))];
-    el.classList.toggle('on', !!(it && it.domain === s.domain && (it.user_id || '') === (s.user_id || '')));
+    el.classList.toggle('on', !!(it && (it.key || it.domain) === s.key && (it.level || 'domain') === s.level && (it.user_id || '') === (s.user_id || '')));
   });
 }
 function lkRenderLists() {
@@ -5873,22 +5902,24 @@ async function lkListSet(kind, value, on, reason) {
   return true;
 }
 function lkReload() { lkLoadStats(); if (LK.detail) lkShowDetail(LK.detail.item); }
+var LK_LEVEL_LABEL = { domain: '主域名', sub: '子域名', host: '主机名', path: '链接（忽略参数）' };
 async function lkShowDetail(it) {
-  if (!it || !it.domain) return;
-  LK.sel = { domain: it.domain, user_id: it.user_id || '' };
+  if (!it || !(it.key || it.domain)) return;
+  var level = it.level || 'domain', key = it.key || it.domain;
+  LK.sel = { key: key, level: level, user_id: it.user_id || '' };
   if (!$('#tab-links').classList.contains('active')) {
     switchTab('links');
     setTimeout(function() { mainScrollTo(document.getElementById('lkSplit')); }, 0);
   }
   lkMarkSel();
   var box = $('#lkDetail');
-  if (!LK.detail || LK.detail.item.domain !== it.domain) box.innerHTML = '<div class="split-empty">加载中...</div>';
+  if (!LK.detail || LK.detail.item.key !== key || LK.detail.item.level !== level) box.innerHTML = '<div class="split-empty">加载中...</div>';
   var ep = beginLoad('lk-detail');
-  var res = await safeGet('minimal/links/detail', { domain: it.domain, user_id: it.user_id || '' });
+  var res = await safeGet('minimal/links/detail', { domain: key, level: level, user_id: it.user_id || '' });
   if (!isCurrentLoad('lk-detail', ep)) return;
   if (isApiError(res)) { box.innerHTML = '<div class="split-empty">' + esc(mnErr(res)) + '</div>'; return; }
   var d = mnData(res) || {};
-  LK.detail = { item: { domain: d.domain, user_id: it.user_id || '' }, data: d };
+  LK.detail = { item: { key: key, level: level, domain: d.domain, user_id: it.user_id || '' }, data: d };
   var canRead = d.title_mode !== 'off';
   var urls = (d.urls || []).map(function(u, ui) {
     var card = (u.card_title || u.card_desc || u.card_source) ? '<div><span class="mn-chip" title="链接卡片上显示的标题、来源和描述">卡片</span> ' +
@@ -5897,7 +5928,12 @@ async function lkShowDetail(it) {
     var msg = u.sample_text ? '<div class="mn-hint" style="margin-top:4px">最近一次带这个链接的消息</div>' + lkMsgBox(u.sample_text) : '';
     var web = u.title ? '<div style="margin-top:4px"><span class="mn-hint">网页标题：</span>' + esc(u.title) + '</div>'
       : (u.title_state ? '<div class="mn-hint" style="margin-top:4px">网页标题' + esc(u.title_label) + (u.title_error ? '：' + esc(u.title_error) : '') + '</div>' : '');
-    var title = (card + msg + web) || '<span class="mn-hint">消息里只有这个链接，没有别的文字</span>';
+    var hist = (u.titles || []).filter(function(t) { return !(t.kind === 'card' && t.title === u.card_title) && !(t.kind === 'web' && t.title === u.title); });
+    var histHtml = hist.length ? '<details class="lk-hist"><summary>历史标题 ' + hist.length + ' 个</summary>' + hist.map(function(t) {
+      return '<div><span class="mn-chip">' + (t.kind === 'web' ? '网页' : '卡片') + '</span> ' + esc(t.title) +
+        ' <span class="mn-hint">' + t.times + ' 次 · ' + esc(mnTime(t.first_ts)) + (t.last_ts !== t.first_ts ? ' ～ ' + esc(mnTime(t.last_ts)) : '') + '</span></div>';
+    }).join('') + '</details>' : '';
+    var title = ((card + msg + web) || '<span class="mn-hint">消息里只有这个链接，没有别的文字</span>') + histHtml;
     var acts = '<button class="btn btn-ghost btn-sm" data-lkd-copy="' + ui + '">复制</button>' +
       (canRead && u.state !== 'block' ? '<button class="btn btn-outline btn-sm" data-lkd-title="' + ui + '">' + (u.title_state ? '重新读取' : '读取标题') + '</button>' : '') +
       (u.state === 'block' ? (u.entry === u.key ? '<button class="btn btn-outline btn-sm" data-lkd-unurl="' + ui + '">解除拉黑</button>' : '')
@@ -5905,7 +5941,7 @@ async function lkShowDetail(it) {
     return '<tr><td style="word-break:break-all"><div style="font-family:monospace">' + esc(u.url) + ' ' + (u.state === 'block' ? lkStateTag('block') : '') + '</div>' + title +
       (u.final_host ? '<div class="mn-hint" style="color:var(--warning)">会跳转到 ' + esc(u.final_host) + '</div>' : '') +
       '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">' + acts + '</div></td>' +
-      '<td style="white-space:nowrap"><strong>' + u.total + '</strong> 次<br><span class="mn-hint">' + u.users + ' 人 / ' + u.groups + ' 群</span>' +
+      '<td style="white-space:nowrap"><strong>' + u.total + '</strong> 次<br><a href="javascript:void(0)" class="lk-ppl" data-lkd-senders="' + ui + '" title="哪些人发过这个链接">' + u.users + ' 人</a><span class="mn-hint"> / ' + u.groups + ' 群</span>' +
       (u.ruled ? '<br><span class="mn-hint" style="color:var(--danger)">撤回 ' + u.ruled + '</span>' : '') + '</td>' +
       '<td style="white-space:nowrap">' + esc(mnTime(u.last_ts)) + '</td></tr>';
   }).join('');
@@ -5925,32 +5961,105 @@ async function lkShowDetail(it) {
       '<td style="white-space:nowrap' + (r.outcome === 'rule' ? ';color:var(--danger)' : r.outcome === 'notify' ? ';color:var(--warning)' : '') + '" title="' + escAttr(r.reason || '') + '">' + esc(r.outcome_label) + '</td></tr>';
   }).join('');
   var unread = (d.urls || []).filter(function(u) { return !u.title_state && u.state !== 'block'; }).length;
-  var acts = (d.state === 'allow' ? '<button class="btn btn-outline btn-sm" data-lkd-act="unallow">移出白名单</button>' : '<button class="btn btn-outline btn-sm" data-lkd-act="allow">加白名单</button>') +
-    (d.state === 'block' ? '<button class="btn btn-outline btn-sm" data-lkd-act="unblock">解除拉黑</button>' : '<button class="btn btn-danger btn-sm" data-lkd-act="block">拉黑整个域名</button>');
-  box.innerHTML = '<div class="card-header"><h2>域名详情</h2><div class="header-actions">' + acts + '</div></div>' +
-    '<div class="mn-body split-detail-body">' +
-    '<div style="margin-bottom:6px;word-break:break-all"><b style="font-size:15px">' + esc(d.domain) + '</b> ' + lkStateTag(d.state) + '</div>' +
-    (it.user_id ? '<p class="mn-hint" style="margin-bottom:6px">只看 ' + mbrLink(it.user_id) + ' 发的 · <a href="javascript:void(0)" data-lkd-all="1">看所有人</a></p>' : '') +
+  var lvl = d.level || 'domain', isHost = lvl === 'sub' || lvl === 'host', st = lvl === 'domain' ? d.state : d.key_state;
+  var acts = lvl === 'path'
+    ? '<button class="btn btn-danger btn-sm" data-lkd-act="blockpath">拉黑这个页面</button>'
+    : ((st === 'allow' ? '<button class="btn btn-outline btn-sm" data-lkd-act="unallow">移出白名单</button>' : '<button class="btn btn-outline btn-sm" data-lkd-act="allow">加白名单</button>') +
+      (st === 'block' ? '<button class="btn btn-outline btn-sm" data-lkd-act="unblock">解除拉黑</button>' : '<button class="btn btn-danger btn-sm" data-lkd-act="block">' + (isHost ? '拉黑这个子域名' : '拉黑整个域名') + '</button>'));
+  var crumbs = lvl === 'domain' ? '' : '<div class="mn-hint" style="margin-bottom:4px">按' + esc(LK_LEVEL_LABEL[lvl]) + ' · 属于 <a href="javascript:void(0)" data-lkd-up="domain">' + esc(d.domain) + '</a></div>';
+  var children = (d.children || []).map(function(c, ci) {
+    return '<a href="javascript:void(0)" class="mn-chip lk-child" data-lkd-child="' + ci + '" title="只看这一项">' + esc(c.key) + ' · ' + c.total + ' 次 / ' + c.users + ' 人</a>';
+  }).join('');
+  var sd = d.senders, ppl = sd && sd.items && sd.items.length ? sd.items.map(function(x) {
+    return '<span class="lk-sender">' + mbrLink(x.user_id) + (x.user_name ? ' <span class="mn-hint">' + esc(x.user_name) + '</span>' : '') +
+      ' <b>' + x.total + '</b>' + (x.ruled ? '<span style="color:var(--danger)">·撤' + x.ruled + '</span>' : '') +
+      (x.blacklisted ? ' <span class="cb-tag blocked">已拉黑</span>' : '') +
+      ' <a href="javascript:void(0)" class="mn-hint" data-lkd-only="' + escAttr(x.user_id) + '" title="只看他发的">只看他</a></span>';
+  }).join('') : '';
+  box.innerHTML = '<div class="card-header"><h2>' + esc(LK_LEVEL_LABEL[lvl] || '域名') + '详情</h2><div class="header-actions">' + acts + '</div></div>' +
+    '<div class="mn-body split-detail-body">' + crumbs +
+    '<div style="margin-bottom:6px;word-break:break-all"><b style="font-size:15px">' + esc(d.key || d.domain) + '</b> ' + lkStateTag(st) + '</div>' +
+    (children ? '<p class="mn-hint" style="margin:4px 0">按' + esc(d.child_label) + '分（点一下只看那一项）</p><div class="lk-children">' + children + '</div>' : '') +
+    (ppl ? '<div class="mn-row" style="margin:8px 0 4px"><span class="mn-hint">谁发过（' + sd.total + ' 人，按次数）</span>' +
+      '<button class="btn btn-outline btn-sm" data-lkd-allsenders="1">' + (sd.total > sd.items.length ? '看全部 ' + sd.total + ' 人 / ' : '') + '批量拉黑…</button></div><div class="lk-senders">' + ppl + '</div>' : '') +
+    (it.user_id ? '<p class="mn-hint" style="margin:6px 0">只看 ' + mbrLink(it.user_id) + ' 发的 · <a href="javascript:void(0)" data-lkd-all="1">看所有人</a></p>' : '') +
     (groups ? '<div style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:4px">' + groups + '</div>' : '') +
     (rules ? '<p class="mn-hint" style="margin:6px 0">名单里和这个域名有关的条目</p><div class="mn-rule-list" style="margin-bottom:8px">' + rules + '</div>' : '') +
-    '<div class="mn-row" style="margin:6px 0"><span class="mn-hint">这个域名下出现过的链接（按次数）</span>' +
+    '<div class="mn-row" style="margin:6px 0"><span class="mn-hint">出现过的链接（按次数；点「N 人」看谁发过）</span>' +
     (canRead && unread ? '<button class="btn btn-outline btn-sm" data-lkd-titles="1">读取还没读的标题（' + Math.min(unread, 10) + ' 个）</button>' : '') + '</div>' +
     '<table class="mn-table"><tbody>' + (urls || '<tr><td>没有记录</td></tr>') + '</tbody></table>' +
     '<p class="mn-hint" style="margin:10px 0 6px">最近的记录（保留 ' + d.store_days + ' 天；点 QQ 号看群成员档案）</p>' +
     '<table class="mn-table"><thead><tr><th>时间</th><th>群</th><th>发送者</th><th>消息内容与链接</th><th>处理</th></tr></thead><tbody>' + sends + '</tbody></table></div>';
 }
+// 谁发过：q = { level, key } 或 { url_hash, label }
+async function lkShowSenders(q) {
+  var res = await safeGet('minimal/links/senders', { level: q.level || '', key: q.key || '', url_hash: q.url_hash || '', limit: 500 });
+  if (isApiError(res)) { toast(mnErr(res), 'error'); return; }
+  var d = mnData(res) || {}, items = d.items || [];
+  var what = q.url_hash ? (d.url || q.label || '这个链接') : (q.key + '（' + (LK_LEVEL_LABEL[q.level] || '') + '）');
+  showModal('谁发过：' + (what.length > 60 ? what.slice(0, 60) + '…' : what),
+    '<p class="mn-hint" style="margin:0 0 8px">共 ' + d.total + ' 人（记录保留期内' + (items.length < d.total ? '，按次数列出前 ' + items.length + ' 人' : '') + '）。点 QQ 号看成员档案；「只看他」在详情里只看这个人发的。</p>' +
+    (items.length ? '<div style="max-height:55vh;overflow:auto"><table class="mn-table"><thead><tr><th><input type="checkbox" id="lkSAll" /></th><th>成员</th><th>次数</th><th>群</th><th>不同链接</th><th>首次 / 最近</th><th></th></tr></thead><tbody>' +
+      items.map(function(x, i) {
+        return '<tr><td>' + (x.protected ? '' : '<input type="checkbox" class="lk-s-ck" data-i="' + i + '" />') + '</td>' +
+          '<td>' + mbrLink(x.user_id) + (x.user_name ? '<br><span class="mn-hint">' + esc(x.user_name) + '</span>' : '') +
+          (x.blacklisted ? ' <span class="cb-tag blocked">已拉黑</span>' : '') + (x.protected ? ' <span class="mn-chip">豁免</span>' : '') + '</td>' +
+          '<td><b>' + x.total + '</b>' + (x.ruled ? '<br><span style="color:var(--danger)">撤回 ' + x.ruled + '</span>' : '') + (x.notified ? '<br><span style="color:var(--warning)">提醒 ' + x.notified + '</span>' : '') + '</td>' +
+          '<td style="white-space:nowrap">' + x.group_ids.slice(0, 3).map(function(g) { return esc(cuGroupName(g) || g); }).join('<br>') + (x.group_ids.length > 3 ? '<br><span class="mn-hint">等 ' + x.group_ids.length + ' 个</span>' : '') + '</td>' +
+          '<td>' + x.urls + '</td><td style="white-space:nowrap" class="mn-hint">' + esc(mnTime(x.first_ts)) + '<br>' + esc(mnTime(x.last_ts)) + '</td>' +
+          '<td>' + (q.url_hash ? '' : '<a href="javascript:void(0)" data-lks-only="' + escAttr(x.user_id) + '">只看他</a>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="empty">没有记录</p>'),
+    '<span class="mn-hint" id="lkSCount" style="margin-right:auto"></span><button class="btn btn-ghost btn-sm" id="lkSClose">关闭</button><button class="btn btn-danger btn-sm" id="lkSBlock" disabled>选中的人：踢出并拉黑</button>');
+  $('#modal').classList.add('modal-wide');
+  MODAL_ON_CLOSE = function() { $('#modal').classList.remove('modal-wide'); };
+  var sync = function() {
+    var n = $$('.lk-s-ck').filter(function(c) { return c.checked; }).length;
+    $('#lkSCount').textContent = n ? '已选 ' + n + ' 人' : '';
+    $('#lkSBlock').disabled = !n;
+  };
+  var all = $('#lkSAll');
+  if (all) all.addEventListener('change', function() { $$('.lk-s-ck').forEach(function(c) { c.checked = all.checked; }); sync(); });
+  $$('.lk-s-ck').forEach(function(c) { c.addEventListener('change', sync); });
+  $('#lkSClose').addEventListener('click', closeModal);
+  $$('[data-lks-only]').forEach(function(a) { a.addEventListener('click', function() { var uid = a.getAttribute('data-lks-only'); closeModal(); lkShowDetail({ key: q.key, level: q.level, user_id: uid }); }); });
+  $('#lkSBlock').addEventListener('click', async function() {
+    var ids = $$('.lk-s-ck').filter(function(c) { return c.checked; }).map(function(c) { return items[Number(c.getAttribute('data-i'))].user_id; });
+    closeModal();
+    var reason = await promptModal({ title: '踢出并拉黑 ' + ids.length + ' 人', label: '在所有管理的群踢出并 QQ 拉黑，同时加入插件黑名单：\n' + ids.slice(0, 10).join('、') + (ids.length > 10 ? ' 等' : '') + '\n\n拉黑原因（必填）：',
+      value: '发链接引流：' + (what.length > 40 ? what.slice(0, 40) + '…' : what), okText: '踢出并拉黑' });
+    if (reason === null) return;
+    if (!reason) { toast('请填写拉黑原因', 'warning'); return; }
+    var r = await safePost('minimal/kick', { user_ids: ids.join(','), block: true, reason: reason, groups: [] }, 300000);
+    if (isApiError(r)) { toast(mnErr(r), 'error'); return; }
+    var kd = mnData(r) || {};
+    toast('已加入黑名单' + (kd.blacklisted >= 0 ? ' ' + kd.blacklisted + ' 人' : '') + '，踢人任务已在「批量任务」里排队', 'success');
+    lkReload();
+  });
+}
 async function lkDetailClick(e) {
   var det = LK.detail;
   if (!det) return;
   var d = det.data, hit = function(sel) { return e.target.closest(sel); }, b;
-  if (hit('[data-lkd-all]')) { lkShowDetail({ domain: d.domain }); return; }
+  var cur = det.item;
+  if (hit('[data-lkd-all]')) { lkShowDetail({ key: cur.key, level: cur.level }); return; }
+  if ((b = hit('[data-lkd-only]'))) { lkShowDetail({ key: cur.key, level: cur.level, user_id: b.getAttribute('data-lkd-only') }); return; }
+  if ((b = hit('[data-lkd-up]'))) { lkShowDetail({ key: d.domain, level: 'domain' }); return; }
+  if ((b = hit('[data-lkd-child]'))) { var ch = (d.children || [])[Number(b.getAttribute('data-lkd-child'))]; if (ch) lkShowDetail({ key: ch.key, level: ch.level }); return; }
+  if (hit('[data-lkd-allsenders]')) { lkShowSenders({ level: cur.level, key: cur.key }); return; }
+  if ((b = hit('[data-lkd-senders]'))) { var su = d.urls[Number(b.getAttribute('data-lkd-senders'))]; if (su) lkShowSenders({ url_hash: su.url_hash, label: su.url }); return; }
   if ((b = hit('[data-lkd-act]'))) {
     var act = b.getAttribute('data-lkd-act'), on = act.indexOf('un') !== 0, kind = act.indexOf('allow') >= 0 ? 'allow_domain' : 'block_domain', reason = '';
+    var target = (d.level === 'sub' || d.level === 'host') ? d.key : d.domain;
+    if (act === 'blockpath') {
+      var pv = await promptModal({ title: '拉黑这个页面', label: '以它开头的链接都撤回（* 表示后面带什么参数都算；注意也会包含更长的路径，需要的话把 * 改成具体链接）。', value: d.key + '*', okText: '拉黑' });
+      if (pv && await lkListSet('block_url', pv, true, '')) lkReload();
+      return;
+    }
     if (kind === 'block_domain' && on) {
-      reason = await promptModal({ title: '拉黑域名：' + d.domain, label: '之后群里再出现 ' + d.domain + ' 和它的任何子域名的链接，都按默认规则组撤回。可以填写原因（会写进操作记录）', placeholder: '原因（可不填）', okText: '拉黑' });
+      reason = await promptModal({ title: '拉黑：' + target, label: '之后群里再出现 ' + target + ' 和它下面任何子域名的链接，都按默认规则组撤回。可以填写原因（会写进操作记录）', placeholder: '原因（可不填）', okText: '拉黑' });
       if (reason === null) return;
     }
-    if (await lkListSet(kind, d.domain, on, reason)) lkReload();
+    if (await lkListSet(kind, target, on, reason)) lkReload();
     return;
   }
   if ((b = hit('[data-lkd-copy]'))) { var cu = d.urls[Number(b.getAttribute('data-lkd-copy'))]; if (cu) cbCopy(cu.url); return; }
@@ -5980,11 +6089,13 @@ async function lkDetailClick(e) {
     if (isApiError(res2)) { toast(mnErr(res2), 'error'); return; }
     var n = (mnData(res2) || {}).queued || 0;
     toast(n ? '已在后台读取 ' + n + ' 个，稍后点「刷新」查看' : '没有需要读取的链接', n ? 'success' : 'info');
-    if (n) setTimeout(function() { if (LK.detail && LK.detail.item.domain === d.domain) lkShowDetail(LK.detail.item); }, Math.min(n, 10) * 2500);
+    if (n) setTimeout(function() { if (LK.detail && LK.detail.item.key === cur.key) lkShowDetail(LK.detail.item); }, Math.min(n, 10) * 2500);
   }
 }
 async function lkOnClick(e) {
   if (e.target.closest('#lkDetail')) { lkDetailClick(e); return; }
+  var sp = e.target.closest('[data-lk-senders]');
+  if (sp) { e.stopPropagation(); var si = LK.items[Number(sp.getAttribute('data-lk-senders'))]; if (si) lkShowSenders({ level: si.level || 'domain', key: si.key || si.domain }); return; }
   var o = e.target.closest('[data-lk-open]');
   if (o) { var it = LK.items[Number(o.getAttribute('data-lk-open'))]; if (it) lkShowDetail(it); return; }
   var ub = e.target.closest('[data-lk-unblock]');
@@ -6665,7 +6776,7 @@ var FLT_LABELS = {
   csBy: '显示', csHours: '时间', csGroup: '群', csSort: '排序',
   cuGroup: '群', cuSort: '排序',
   mpBy: '显示', mpDaysSel: '时间', mpGroup: '群', mpSort: '排序',
-  lkBy: '显示', lkDaysSel: '时间', lkGroup: '群', lkSort: '排序',
+  lkLevel: '归类', lkBy: '显示', lkDaysSel: '时间', lkGroup: '群', lkSort: '排序',
   gfView: '显示', gfGroupSel: '群', gfSort: '排序',
   dupMin: '范围', dupSent: '只看', dupSort: '排序',
   cbFilter: '只看', liveGroup: '群', liveFilter: '结果',
@@ -6842,6 +6953,7 @@ function mbrRenderProfile() {
     '<div style="min-width:0"><div style="font-size:15px;font-weight:600">' + esc(p.name || p.user_id) + ' ' + tags.join(' ') + '</div>' +
     '<div class="mn-hint">' + esc(p.user_id) + ' · 在 ' + p.groups.length + ' 个群' + (p.names.length > 1 ? ' · 其它名片：' + esc(p.names.slice(1, 5).join('、')) : '') + '</div></div></div>' +
     '<div class="header-actions"><button class="btn btn-ghost btn-sm" data-mbr-act="copy">复制 QQ</button>' +
+    '<button class="btn btn-outline btn-sm" data-mbr-act="assoc" title="和他发过完全相同的链接 / 码 / 小程序的其他账号">关联账号</button>' +
     '<button class="btn btn-outline btn-sm" data-mbr-act="kick">踢人 / 拉黑</button></div></div>' +
     '<div class="subtabs">' + subs.map(function(t) { return '<button class="subtab' + (MBR.sub === t[0] ? ' on' : '') + '" data-mbr-sub="' + t[0] + '">' + t[1] + '<span class="n">' + t[2] + '</span></button>'; }).join('') + '</div>' +
     '<div class="log-container" id="mbrSub">' + mbrSubHtml(MBR.sub) + '</div>';
@@ -6877,10 +6989,18 @@ function mbrSubHtml(sub) {
   }
   if (sub === 'links') {
     var lk = p.links || {};
-    return t(['域名', '次数', '链接', '群', '最近'], (lk.domains || []).map(function(a, i) {
-      return '<tr><td style="word-break:break-all"><a href="javascript:void(0)" data-mbr-lk="' + i + '">' + esc(a.domain) + '</a> ' + lkStateTag(a.state) + '</td>' +
-        '<td><strong>' + a.total + '</strong>' + (a.ruled ? '<div class="mn-hint" style="color:var(--danger)">撤回 ' + a.ruled + '</div>' : '') + '</td><td>' + a.urls + ' 个</td><td>' + a.groups + ' 个</td><td style="white-space:nowrap">' + esc(mnTime(a.last_ts)) + '</td></tr>';
-    }), '没有发过链接（记录保留 ' + (lk.store_days || 90) + ' 天）');
+    var doms = (lk.domains || []).map(function(a, i) {
+      return '<a href="javascript:void(0)" class="mn-chip" data-mbr-lk="' + i + '" title="在链接管理里看这个域名">' + esc(a.domain) + ' · ' + a.total + ' 次' + (a.ruled ? ' · 撤 ' + a.ruled : '') + '</a>';
+    }).join('');
+    return (doms ? '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px"><span class="mn-hint">按主域名：</span>' + doms + '</div>' : '') +
+      t(['链接', '次数', '群', '还有谁发过', '最近'], (lk.links || []).map(function(a, i) {
+        return '<tr><td style="word-break:break-all"><span style="font-family:monospace;font-size:12px">' + esc(a.url) + '</span> ' + lkStateTag(a.state) +
+          (a.form === 'qrcode' ? ' <span class="mn-chip">二维码</span>' : a.form === 'card' ? ' <span class="mn-chip">卡片</span>' : '') +
+          (a.title ? '<br><span class="mn-hint">「' + esc(a.title) + '」</span>' : '') + '</td>' +
+          '<td><strong>' + a.total + '</strong>' + (a.ruled ? '<div class="mn-hint" style="color:var(--danger)">撤回 ' + a.ruled + '</div>' : '') + '</td><td>' + a.groups + ' 个</td>' +
+          '<td>' + (a.others ? '<a href="javascript:void(0)" data-mbr-lkurl="' + i + '" style="color:var(--danger)" title="同一个链接（含参数完全相同）还有这些人发过">另有 ' + a.others + ' 人</a>' : '<span class="mn-hint">只有他</span>') + '</td>' +
+          '<td style="white-space:nowrap">' + esc(mnTime(a.last_ts)) + '</td></tr>';
+      }), '没有发过链接（记录保留 ' + (lk.store_days || 90) + ' 天）');
   }
   if (sub === 'files') {
     var f = p.files || {};
@@ -6931,11 +7051,13 @@ async function mbrOnClick(e) {
   var p = MBR.profile;
   if (!p) return;
   if ((v = t.closest('[data-mbr-code]'))) { var c = (p.codes.codes || [])[Number(v.getAttribute('data-mbr-code'))]; if (c) csShowDetail({ code_hash: c.code_hash, user_id: '' }); return; }
-  if ((v = t.closest('[data-mbr-lk]'))) { var lkd = ((p.links || {}).domains || [])[Number(v.getAttribute('data-mbr-lk'))]; if (lkd) lkShowDetail({ domain: lkd.domain, user_id: p.user_id }); return; }
+  if ((v = t.closest('[data-mbr-lkurl]'))) { var lku = ((p.links || {}).links || [])[Number(v.getAttribute('data-mbr-lkurl'))]; if (lku) lkShowSenders({ url_hash: lku.url_hash, label: lku.url }); return; }
+  if ((v = t.closest('[data-mbr-lk]'))) { var lkd = ((p.links || {}).domains || [])[Number(v.getAttribute('data-mbr-lk'))]; if (lkd) lkShowDetail({ level: 'domain', domain: lkd.domain, user_id: p.user_id }); return; }
   if ((v = t.closest('[data-mbr-mp]'))) { var a = (p.miniapps.apps || [])[Number(v.getAttribute('data-mbr-mp'))]; if (a) mpShowDetail({ app_key: a.app_key, user_id: '' }); return; }
   if ((v = t.closest('[data-mbr-act]'))) {
     var act = v.getAttribute('data-mbr-act');
     if (act === 'copy') cbCopy(p.user_id);
+    if (act === 'assoc') { asShowUser(p.user_id); return; }
     if (act === 'kick') { switchTab('kick'); var box = document.getElementById('kickIds'); if (box) { box.value = p.user_id; box.focus(); } }
     if (act === 'files') { switchTab('files'); setTimeout(function() { GF.files.forEach(function(f) { if (f.uploader === p.user_id) GF.sel[gfKey(f)] = true; }); $('#gfUploader').value = p.user_id; $('#gfView').value = 'files'; gfRender(); }, 600); }
     if (act === 'scan') {
@@ -7597,6 +7719,93 @@ function mnRenderBlacklist() {
     });
   });
 }
+/* ---- 关联账号提醒（assoc.py） ---- */
+var AS = { items: [] };
+var AS_KIND = { link: '链接', code: '码', miniapp: '小程序' };
+function asRelatedRows(rel, prefix) {
+  return rel.map(function(r, i) {
+    var shared = r.shared.slice(0, 4).map(function(x) {
+      return '<div class="as-shared"><span class="mn-chip">' + esc(AS_KIND[x.kind] || x.kind) + '</span> <span title="' + escAttr(x.label) + '">' + esc(x.label.length > 90 ? x.label.slice(0, 90) + '…' : x.label) + '</span></div>';
+    }).join('') + (r.shared.length > 4 ? '<div class="mn-hint">还有 ' + (r.shared.length - 4) + ' 项</div>' : '');
+    var dis = r.blacklisted || r.protected;
+    return '<tr><td>' + (dis ? '' : '<input type="checkbox" class="as-ck" data-p="' + prefix + '" data-u="' + escAttr(r.user_id) + '" checked />') + '</td>' +
+      '<td style="white-space:nowrap">' + mbrLink(r.user_id) + (r.name ? '<br><span class="mn-hint">' + esc(r.name) + '</span>' : '') +
+      (r.blacklisted ? ' <span class="cb-tag blocked">已拉黑</span>' : '') + (r.protected ? ' <span class="mn-chip">豁免</span>' : '') + '</td>' +
+      '<td><b>' + r.shared.length + '</b> 项相同' + '<br><span class="mn-hint">共 ' + r.times + ' 次 · ' + r.group_ids.length + ' 个群</span></td><td style="word-break:break-all">' + shared + '</td></tr>';
+  }).join('');
+}
+async function asLoad() {
+  var res = await safeGet('minimal/assoc/alerts', { state: $('#asState').value });
+  if (isApiError(res)) { $('#asList').innerHTML = '<p class="empty">' + esc(mnErr(res)) + '</p>'; return; }
+  var d = mnData(res) || {};
+  AS.items = d.items || [];
+  $('#asBadge').textContent = d.open ? d.open : '';
+  $('#asBadge').style.display = d.open ? '' : 'none';
+  if (!d.enabled) $('#asHint').innerHTML += ' <span style="color:var(--warning)">（「关联账号提醒」开关关着，新拉黑的人不会再检查）</span>';
+  $('#asList').innerHTML = AS.items.length ? AS.items.map(function(a, ai) {
+    var rel = (a.data && a.data.related) || [];
+    var left = rel.filter(function(r) { return !r.blacklisted && !r.protected; }).length;
+    return '<div class="as-alert' + (a.state ? ' done' : '') + '"><div class="as-head"><div>' + mbrLink(a.user_id) + ' 被拉黑' +
+      (a.reason ? '<span class="mn-hint">（' + esc(a.reason.length > 60 ? a.reason.slice(0, 60) + '…' : a.reason) + '）</span>' : '') +
+      ' · <span class="mn-hint">' + esc(mnTime(a.ts)) + '</span> · 找到 <b>' + rel.length + '</b> 个关联账号' + (left < rel.length ? '，' + (rel.length - left) + ' 个已拉黑' : '') +
+      (a.state ? ' <span class="mn-chip">' + (a.state === 'done' ? '已处理' : '已忽略') + '</span>' : '') + '</div>' +
+      '<div class="as-acts">' + (left ? '<button class="btn btn-danger btn-sm" data-as-block="' + ai + '">勾选的：踢出并拉黑</button>' : '') +
+      (a.state ? '<button class="btn btn-ghost btn-sm" data-as-state="' + ai + ':">重新打开</button>' : '<button class="btn btn-outline btn-sm" data-as-state="' + ai + ':done">标记已处理</button><button class="btn btn-ghost btn-sm" data-as-state="' + ai + ':ignored">忽略</button>') +
+      '</div></div><table class="mn-table"><tbody>' + asRelatedRows(rel, 'a' + ai) + '</tbody></table></div>';
+  }).join('') : '<p class="empty">' + ($('#asState').value === 'open' ? '没有待处理的关联账号提醒' : '还没有关联账号提醒') + '</p>';
+}
+async function asBlock(ids, reason, then) {
+  if (!ids.length) { toast('先勾选要处理的账号', 'warning'); return; }
+  var r = await promptModal({ title: '踢出并拉黑 ' + ids.length + ' 个关联账号', label: '在所有管理的群踢出并 QQ 拉黑，同时加入插件黑名单：\n' + ids.slice(0, 12).join('、') + (ids.length > 12 ? ' 等' : '') + '\n\n拉黑原因（必填）：', value: reason, okText: '踢出并拉黑' });
+  if (r === null) return;
+  if (!r) { toast('请填写拉黑原因', 'warning'); return; }
+  var res = await safePost('minimal/kick', { user_ids: ids.join(','), block: true, reason: r, groups: [] }, 300000);
+  if (isApiError(res)) { toast(mnErr(res), 'error'); return; }
+  var kd = mnData(res) || {};
+  toast('已加入黑名单' + (kd.blacklisted >= 0 ? ' ' + kd.blacklisted + ' 人' : '') + '，踢人任务已在「批量任务」里排队', 'success');
+  if (then) then();
+}
+async function asOnClick(e) {
+  var b = e.target.closest('[data-as-block]');
+  if (b) {
+    var ai = Number(b.getAttribute('data-as-block')), a = AS.items[ai];
+    var ids = $$('.as-ck[data-p="a' + ai + '"]').filter(function(c) { return c.checked; }).map(function(c) { return c.getAttribute('data-u'); });
+    asBlock(ids, '关联账号：和 ' + a.user_id + ' 发过完全相同的内容', async function() {
+      await safePost('minimal/assoc/handle', { id: a.id, state: 'done', note: '踢出并拉黑 ' + ids.length + ' 人' });
+      asLoad();
+    });
+    return;
+  }
+  var st = e.target.closest('[data-as-state]');
+  if (st) {
+    var p = st.getAttribute('data-as-state').split(':'), it = AS.items[Number(p[0])];
+    var res = await safePost('minimal/assoc/handle', { id: it.id, state: p[1] || '' });
+    if (isApiError(res)) { toast(mnErr(res), 'error'); return; }
+    asLoad();
+  }
+}
+// 成员档案：现查关联账号
+async function asShowUser(uid) {
+  showModal('关联账号：' + uid, '<p class="empty">查找中...</p>', '<button class="btn btn-primary btn-sm" id="asUClose">关闭</button>');
+  $('#asUClose').addEventListener('click', closeModal);
+  var res = await safeGet('minimal/assoc/user', { user_id: uid });
+  if (!document.getElementById('asUClose')) return;
+  if (isApiError(res)) { $('#modalBody').innerHTML = '<p class="empty">' + esc(mnErr(res)) + '</p>'; return; }
+  var d = mnData(res) || {}, rel = d.related || [];
+  $('#modal').classList.add('modal-wide');
+  MODAL_ON_CLOSE = function() { $('#modal').classList.remove('modal-wide'); };
+  $('#modalBody').innerHTML = '<p class="mn-hint" style="margin:0 0 8px">和 ' + esc(uid) + ' 发过<b>完全相同</b>的链接（含参数）/ 码 / 小程序内容的账号（链接、小程序看保留期内的记录，码看按人统计；同一内容超过 ' + d.max_share + ' 人发过的不算）。</p>' +
+    (rel.length ? '<div style="max-height:55vh;overflow:auto"><table class="mn-table"><tbody>' + asRelatedRows(rel, 'u') + '</tbody></table></div>' : '<p class="empty">没有找到关联账号</p>');
+  $('#modalFooter').innerHTML = (rel.some(function(r) { return !r.blacklisted && !r.protected; }) ? '<button class="btn btn-danger btn-sm" id="asUBlock">勾选的：踢出并拉黑</button>' : '') + '<button class="btn btn-primary btn-sm" id="asUClose2">关闭</button>';
+  $('#asUClose2').addEventListener('click', closeModal);
+  var bb = document.getElementById('asUBlock');
+  if (bb) bb.addEventListener('click', function() {
+    var ids = $$('.as-ck[data-p="u"]').filter(function(c) { return c.checked; }).map(function(c) { return c.getAttribute('data-u'); });
+    closeModal();
+    asBlock(ids, '关联账号：和 ' + uid + ' 发过完全相同的内容');
+  });
+}
+
 /* ---- 群主 @成员 全群拉黑：按群开放 / 关闭（owner_blacklist.py） ---- */
 var OB = { data: null, sel: {} };
 async function obLoad() {
@@ -7672,6 +7881,7 @@ async function loadKick() {
   mnRenderSwitches('kickSwitches');
   mnRenderSwitches('obSwitches');
   obLoad();
+  asLoad();
   mnRenderSwitches('leaveRecallSwitches');
   mnRenderSwitches('leaveFilesSwitches');
   mnRenderSwitches('joinLockSwitches');
@@ -9475,6 +9685,9 @@ function initMinimalPages() {
   bindIfExists('csHours', function() { CS.page = 1; csLoadStats(); }, 'change');
   bindIfExists('csGroup', function() { CS.page = 1; csLoadStats(); }, 'change');
   bindIfExists('btnSaReload', function() { loadStorage(); });
+  bindIfExists('asList', asOnClick);
+  bindIfExists('btnAsReload', asLoad);
+  bindIfExists('asState', asLoad, 'change');
   bindIfExists('btnRetSave', retSave);
   bindIfExists('retTable', retOnInput, 'input');
   bindIfExists('retTable', retOnInput, 'change');
@@ -9511,7 +9724,7 @@ function initMinimalPages() {
     { ids: ['csBy', 'csHours', 'csGroup', 'csSort', 'csKeyword'], reload: function() { CS.page = 1; csLoadStats(); } },
     { ids: ['cuGroup', 'cuSort', 'cuKeyword'], reload: function() { CU.page = 1; cuLoad(); } },
     { ids: ['mpBy', 'mpDaysSel', 'mpGroup', 'mpSort', 'mpKeyword'], reload: function() { MP.page = 1; mpLoadStats(); } },
-    { ids: ['lkBy', 'lkDaysSel', 'lkGroup', 'lkSort', 'lkKeyword'], reload: function() { LK.page = 1; lkLoadStats(); } },
+    { ids: ['lkLevel', 'lkBy', 'lkDaysSel', 'lkGroup', 'lkSort', 'lkKeyword'], reload: function() { LK.page = 1; lkLoadStats(); } },
     { ids: ['gfView', 'gfGroupSel', 'gfUploader', 'gfKeyword', 'gfSort'], reload: gfRender },
     { ids: ['llDays', 'llGroup', 'llKind', 'llKeyword', 'llOrder'], reload: function() { loadLeaveLog(1); } },
     { ids: ['opDays', 'opAction', 'opOperator', 'opSource', 'opKeyword', 'opOrder'], reload: function() { loadOplog(1); } },
@@ -9570,7 +9783,7 @@ function initMinimalPages() {
   bindIfExists('btnLkSave', function() {
     mnSaveConfig({ link_title_mode: $('#lkTitleMode').value }, '已保存').then(function(ok) { if (ok) lkReload(); });
   });
-  bindAutoFilter(['lkBy', 'lkDaysSel', 'lkGroup', 'lkSort', 'lkKeyword'], function() { LK.page = 1; lkLoadStats(); });
+  bindAutoFilter(['lkLevel', 'lkBy', 'lkDaysSel', 'lkGroup', 'lkSort', 'lkKeyword'], function() { LK.page = 1; lkLoadStats(); });
   var mpTab = document.getElementById('tab-miniapps');
   if (mpTab) mpTab.addEventListener('click', mpOnClick);
   document.addEventListener('visibilitychange', function() { if (mpActive()) mpPoll(); });
