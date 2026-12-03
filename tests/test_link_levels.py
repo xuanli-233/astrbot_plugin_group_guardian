@@ -88,5 +88,25 @@ class TitleHistoryTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM lk_titles").fetchone()[0], 0)   # 链接清理时一起删
 
 
+class FullUrlTests(unittest.TestCase):
+    def test_full_url_level(self):
+        h = L._H()
+        now = int(time.time())
+        for uid, link in (("1", "https://qun.qq.com/a?x=AbC"), ("2", "https://qun.qq.com/a?x=AbC"),
+                          ("3", "https://qun.qq.com/a?x=2"), ("1", "https://Qun.QQ.com/a?x=2")):
+            h._lk_record("100", uid, "", h._lk_items(link), now=now)
+        items, total = h._lk_stats(level="url", sort="users")
+        self.assertEqual(total, 2)                                         # 参数不同 = 不同链接；主机名大小写不算
+        top = {i["key"]: i for i in items}["qun.qq.com/a?x=AbC"]
+        self.assertEqual((top["key"], top["users"], top["total"]), ("qun.qq.com/a?x=AbC", 2, 2))   # 参数大小写保留
+        self.assertEqual(top["url"], "https://qun.qq.com/a?x=AbC")
+        d = h._lk_detail("qun.qq.com/a?x=AbC", level="url")
+        self.assertEqual((len(d["urls"]), d["senders"]["total"], d["children"]), (1, 2, []))
+        p = h._lk_detail("qun.qq.com/a", level="path")
+        self.assertEqual((p["child_level"], {c["key"] for c in p["children"]}), ("url", {"qun.qq.com/a?x=AbC", "qun.qq.com/a?x=2"}))
+        h._lk_set_list("block_url", "qun.qq.com/a?x=2", True)
+        self.assertEqual({i["key"]: i["state"] for i in h._lk_stats(level="url")[0]}["qun.qq.com/a?x=2"], "block")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,6 +22,7 @@
   sub    子域名：主域名再往下一级（qun.qq.com、docs.qq.com 分开，a.b.qq.com 归到 b.qq.com）
   host   完整主机名
   path   具体链接，只忽略 ? 后面的参数（同一个页面带不同参数算一个）
+  url    完整链接，含参数（参数不同算不同的链接；按 url_hash 查，最快）
 非主域名的归类用 SQLite 自定义函数 lk_gk(...) 在查询里算，先按 domain 列（有索引）缩小范围。
 详情和「谁发过」（_lk_senders）都按同样的归类查：这个域名 / 子域名 / 链接有哪些人发过、各几次、在哪些群。
 
@@ -107,7 +108,8 @@ def registrable_domain(host: str) -> str:
     return ".".join(parts[-2:])
 
 
-LK_LEVELS = {"domain": "主域名", "sub": "子域名", "host": "完整主机名", "path": "链接（忽略参数）"}
+LK_LEVELS = {"domain": "主域名", "sub": "子域名", "host": "完整主机名", "path": "链接（忽略参数）", "url": "完整链接（含参数）"}
+LK_CASE_KEEP = ("path", "url")      # 这两种键里有路径 / 参数，大小写要保留
 
 
 def group_key(level: str, host: str, url_key: str, domain: str) -> str:
@@ -123,15 +125,17 @@ def group_key(level: str, host: str, url_key: str, domain: str) -> str:
     if level == "path":
         key = str(url_key or host)
         return key.split("?", 1)[0].rstrip("/") or host
+    if level == "url":
+        return str(url_key or host)
     return domain or registrable_domain(host)
 
 
 def key_host(level: str, key: str) -> str:
     """归类键 → 主机名（path 去掉路径部分和端口）。"""
     key = str(key or "")
-    if level == "path":
-        key = key.split("/", 1)[0]
-    return key.split(":", 1)[0]
+    if level in LK_CASE_KEEP:
+        key = key.split("/", 1)[0].split("?", 1)[0]
+    return key.split(":", 1)[0].lower()
 
 
 def normalize_url(raw: str) -> Optional[Dict]:
@@ -284,6 +288,7 @@ class LinkGuardMixin:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_lk_sends_ts ON lk_sends(ts)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_lk_sends_domain ON lk_sends(domain, ts)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_lk_sends_user ON lk_sends(user_id, ts)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_lk_sends_url ON lk_sends(url_hash, user_id)")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS lk_urls (url_hash TEXT PRIMARY KEY, url TEXT NOT NULL, url_key TEXT NOT NULL, "
                 "host TEXT NOT NULL, domain TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', "
@@ -785,13 +790,19 @@ class LinkGuardMixin:
 
     def _lk_key_where(self, level: str, key: str) -> Tuple[str, list]:
         """某个归类键的查询条件（要 LEFT JOIN lk_urls u）。主域名直接用 domain 列；其它先用 domain 列缩小范围。"""
-        key = str(key or "").strip().lower()
+        key = str(key or "").strip()
+        if level not in LK_CASE_KEEP:
+            key = key.lower()
         if level == "domain":
             return "s.domain=?", [key]
+        if level == "url":     # 完整链接：记录里的 url_hash 就是它的哈希
+            return "s.url_hash=?", [_h(key)]
         dom = registrable_domain(key_host(level, key))
         return (f"s.domain=? AND lk_gk('{level}', s.host, COALESCE(u.url_key, s.host), s.domain)=?", [dom, key])
 
     def _lk_key_state(self, level: str, key: str) -> str:
+        if level == "url":
+            return self._lk_check({"host": key_host(level, key), "key": key})[0]
         if level == "path":
             state, _entry = self._lk_check({"host": key_host(level, key), "key": key})
             if state:
@@ -819,7 +830,8 @@ class LinkGuardMixin:
             where.append("(s.domain LIKE ? OR u.url LIKE ? OR u.title LIKE ? OR s.msg_text LIKE ? OR s.card_title LIKE ? "
                          "OR s.card_desc LIKE ? OR s.user_id=? OR s.user_name LIKE ?)")
             args += [like, like, like, like, like, like, keyword, like]
-        gk = "s.domain" if level == "domain" else f"lk_gk('{level}', s.host, COALESCE(u.url_key, s.host), s.domain)"
+        gk = ("s.domain" if level == "domain" else "COALESCE(u.url_key, s.host)" if level == "url"
+              else f"lk_gk('{level}', s.host, COALESCE(u.url_key, s.host), s.domain)")
         group_by = "gkey, s.user_id" if by == "user" else "gkey"
         cond = " AND ".join(where)
         join = "FROM lk_sends s LEFT JOIN lk_urls u ON u.url_hash = s.url_hash"
@@ -835,7 +847,7 @@ class LinkGuardMixin:
                 f"COUNT(DISTINCT s.url_hash) AS urls, COUNT(DISTINCT s.host) AS hosts, "
                 f"COUNT(DISTINCT s.group_id) AS groups, COUNT(DISTINCT s.user_id) AS users, "
                 f"MAX(s.ts) AS last_ts, MIN(s.ts) AS first_ts, MAX(s.user_id) AS user_id, MAX(s.user_name) AS user_name, "
-                f"MAX(CASE WHEN u.card_title != '' THEN u.card_title ELSE u.title END) AS title "
+                f"MAX(CASE WHEN u.card_title != '' THEN u.card_title ELSE u.title END) AS title, MAX(u.url) AS url "
                 f"{join} WHERE {cond} GROUP BY {group_by} ORDER BY {order} LIMIT ? OFFSET ?",
                 args + [page_size, (page - 1) * page_size]).fetchall()
         return [{
@@ -844,6 +856,7 @@ class LinkGuardMixin:
             "users": int(r["users"] or 0), "first_ts": int(r["first_ts"] or 0), "last_ts": int(r["last_ts"] or 0),
             "user_id": r["user_id"] if by == "user" else "", "user_name": r["user_name"] if by == "user" else "",
             "title": r["title"] or "", "state": self._lk_key_state(level, r["gkey"]),
+            "url": (r["url"] or "") if level == "url" else "",
         } for r in rows], total
 
     def _lk_detail(self, domain: str, user_id: str = "", limit: int = 100, level: str = "domain") -> dict:
@@ -851,7 +864,9 @@ class LinkGuardMixin:
         子域名分布、谁发过、所在的群、最近的发送记录。domain 参数是归类键（level=domain 时就是主域名）。"""
         self._lk_init_db()
         level = self._lk_level(level)
-        key = str(domain or "").strip().lower()
+        key = str(domain or "").strip()
+        if level not in LK_CASE_KEEP:
+            key = key.lower()
         domain = registrable_domain(key_host(level, key)) if level != "domain" else key
         kwhere, kargs = self._lk_key_where(level, key)
         uwhere, uargs = ("AND s.user_id=?", [str(user_id)]) if user_id else ("", [])
@@ -874,9 +889,10 @@ class LinkGuardMixin:
                 f"WHERE {uwhere} ORDER BY s.ts DESC, s.id DESC LIMIT ?",
                 uargs + [min(max(int(limit), 1), 500)]).fetchall()
             # 下一级：主域名看子域名分布，子域名看主机名分布，主机名看具体链接（忽略参数）
-            child = {"domain": "sub", "sub": "host", "host": "path"}.get(level)
+            child = {"domain": "sub", "sub": "host", "host": "path", "path": "url"}.get(level)
+            ck = "COALESCE(u.url_key, s.host)" if child == "url" else f"lk_gk('{child}', s.host, COALESCE(u.url_key, s.host), s.domain)"
             children = conn.execute(
-                f"SELECT lk_gk('{child}', s.host, COALESCE(u.url_key, s.host), s.domain) AS k, COUNT(*) AS total, "
+                f"SELECT {ck} AS k, COUNT(*) AS total, "
                 f"COUNT(DISTINCT s.user_id) AS users FROM lk_sends s LEFT JOIN lk_urls u ON u.url_hash = s.url_hash "
                 f"WHERE {uwhere} GROUP BY k ORDER BY total DESC LIMIT 50", uargs).fetchall() if child else []
         senders = self._lk_senders(level, key, user_id="", limit=20) if not user_id else None

@@ -1237,7 +1237,7 @@ body.bs-full #tab-bigscreen{padding:20px 24px;min-height:100vh;box-sizing:border
             <div class="card-header"><h2>域名统计</h2><span class="rules-subtle" id="lkCount"></span></div>
             <div class="mn-body" style="padding-bottom:8px"><div class="mn-row" style="flex-wrap:wrap;gap:6px">
               <select class="input-sm" id="lkLevel" style="width:210px" title="按什么归类：同一个主域名下的不同子域名（如 qun.qq.com、docs.qq.com）可以分开看">
-                <option value="domain">按主域名（qq.com）</option><option value="sub">按子域名（qun.qq.com）</option><option value="host">按完整主机名</option><option value="path">按链接（忽略 ? 后参数）</option></select>
+                <option value="domain">按主域名（qq.com）</option><option value="sub">按子域名（qun.qq.com）</option><option value="host">按完整主机名</option><option value="path">按链接（忽略 ? 后参数）</option><option value="url">按完整链接（含参数）</option></select>
               <select class="input-sm" id="lkBy" style="width:170px"><option value="domain">每项一行</option><option value="user">每项每个人一行</option></select>
               <select class="input-sm" id="lkDaysSel" style="width:120px"><option value="1">最近 1 天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option><option value="90">最近 90 天</option><option value="3650">全部保留的</option></select>
               <select class="input-sm" id="lkGroup" style="width:180px"><option value="">所有群</option></select>
@@ -5888,7 +5888,7 @@ async function lkLoadStats() {
     sub.push(esc(mnTime(it.last_ts)));
     var key = it.key || it.domain;
     return '<div class="split-item" data-lk-open="' + i + '"><div class="si-main">' +
-      '<div class="si-title" style="word-break:break-all">' + esc(key) + ' ' + lkStateTag(it.state) +
+      '<div class="si-title" style="word-break:break-all">' + (it.level === 'url' ? '<span style="font-family:monospace;font-size:12px">' + esc(it.url || key) + '</span> ' + lkOpenBtn(it.url, it.state, true) : esc(key)) + ' ' + lkStateTag(it.state) +
       (it.level && it.level !== 'domain' && it.domain && it.domain !== key ? ' <span class="mn-hint">' + esc(it.domain) + '</span>' : '') + '</div>' +
       (it.title ? '<div class="si-sub" title="卡片标题（没有卡片时是读到的网页标题）">「' + esc(it.title) + '」</div>' : '') +
       '<div class="si-sub">' + sub.join(' · ') + '</div></div></div>';
@@ -5966,7 +5966,7 @@ async function lkListSet(kind, value, on, reason) {
   return true;
 }
 function lkReload() { lkLoadStats(); if (LK.detail) lkShowDetail(LK.detail.item); }
-var LK_LEVEL_LABEL = { domain: '主域名', sub: '子域名', host: '主机名', path: '链接（忽略参数）' };
+var LK_LEVEL_LABEL = { domain: '主域名', sub: '子域名', host: '主机名', path: '链接（忽略参数）', url: '完整链接' };
 async function lkShowDetail(it) {
   if (!it || !(it.key || it.domain)) return;
   var level = it.level || 'domain', key = it.key || it.domain;
@@ -6023,7 +6023,9 @@ async function lkShowDetail(it) {
   }).join('');
   var unread = (d.urls || []).filter(function(u) { return !u.title_state && u.state !== 'block'; }).length;
   var lvl = d.level || 'domain', isHost = lvl === 'sub' || lvl === 'host', st = lvl === 'domain' ? d.state : d.key_state;
-  var acts = lvl === 'path'
+  var acts = lvl === 'url'
+    ? (st === 'block' ? '' : '<button class="btn btn-danger btn-sm" data-lkd-act="blockurl">拉黑这个链接</button>')
+    : lvl === 'path'
     ? '<button class="btn btn-danger btn-sm" data-lkd-act="blockpath">拉黑这个页面</button>'
     : ((st === 'allow' ? '<button class="btn btn-outline btn-sm" data-lkd-act="unallow">移出白名单</button>' : '<button class="btn btn-outline btn-sm" data-lkd-act="allow">加白名单</button>') +
       (st === 'block' ? '<button class="btn btn-outline btn-sm" data-lkd-act="unblock">解除拉黑</button>' : '<button class="btn btn-danger btn-sm" data-lkd-act="block">' + (isHost ? '拉黑这个子域名' : '拉黑整个域名') + '</button>'));
@@ -6112,6 +6114,10 @@ async function lkDetailClick(e) {
   if ((b = hit('[data-lkd-act]'))) {
     var act = b.getAttribute('data-lkd-act'), on = act.indexOf('un') !== 0, kind = act.indexOf('allow') >= 0 ? 'allow_domain' : 'block_domain', reason = '';
     var target = (d.level === 'sub' || d.level === 'host') ? d.key : d.domain;
+    if (act === 'blockurl') {
+      if (await lkListSet('block_url', d.key, true, '')) lkReload();
+      return;
+    }
     if (act === 'blockpath') {
       var pv = await promptModal({ title: '拉黑这个页面', label: '以它开头的链接都撤回（* 表示后面带什么参数都算；注意也会包含更长的路径，需要的话把 * 改成具体链接）。', value: d.key + '*', okText: '拉黑' });
       if (pv && await lkListSet('block_url', pv, true, '')) lkReload();
