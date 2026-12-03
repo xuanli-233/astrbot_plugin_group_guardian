@@ -569,6 +569,15 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","P
     .rg-presets .btn{font-size:12px;padding:3px 8px}
     .rg-dirty{color:var(--warning);font-size:12px;font-weight:500}
     .modal.modal-wide{width:860px}
+    .btn.lk-open{white-space:nowrap}
+    .mbr-pop{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}
+    .mbr-pop.peek .mbr-pop-body>.card{border:0;box-shadow:none;margin:0;border-radius:0}
+    .mbr-pop.peek .split-detail-body{max-height:none}
+    .mbr-pop-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);width:960px;max-width:94vw;height:86vh;display:flex;flex-direction:column;overflow:hidden}
+    .mbr-pop-bar{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--border)}
+    .mbr-pop-body{flex:1;overflow:auto}
+    .mbr-pop-box.kick-pop{height:auto;max-height:86vh;width:640px}
+    .mbr-pop-body .log-container{max-height:none}
     .as-badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:var(--danger);color:#fff;font-size:12px;line-height:18px;text-align:center;vertical-align:middle}
     .as-alert{border-top:1px solid var(--border);padding:10px 16px}
     .as-alert.done{opacity:.6}
@@ -1222,7 +1231,7 @@ body.bs-full #tab-bigscreen{padding:20px 24px;min-height:100vh;box-sizing:border
 
       <div class="tab-panel" id="tab-links">
         <div class="page-header"><h1>链接管理</h1><button class="btn btn-ghost btn-sm" id="btnLkRefresh">刷新</button></div>
-        <p class="mn-intro">群消息里出现过的链接都在这里，按域名汇总：每个域名出现了多少次、谁发的、在哪些群、具体是哪些链接，以及<strong>带这个链接的消息原文、链接卡片上的标题和描述</strong>（看链接是干什么的主要靠这两样，不用访问网页）。可以拉黑整个域名（连同它的子域名），也可以只拉黑某一个链接；拉黑后再出现就按默认规则组撤回。<strong>图片里的二维码解出来的链接也算</strong>（要开着码识别）：会记在这里（标「二维码」），在黑名单里同样撤回。小程序卡片里的链接不算（在「小程序」页）。<strong>这里的链接只显示成文字，不能点击打开</strong>，需要时用「复制」。</p>
+        <p class="mn-intro">群消息里出现过的链接都在这里，按域名汇总：每个域名出现了多少次、谁发的、在哪些群、具体是哪些链接，以及<strong>带这个链接的消息原文、链接卡片上的标题和描述</strong>（看链接是干什么的主要靠这两样，不用访问网页）。可以拉黑整个域名（连同它的子域名），也可以只拉黑某一个链接；拉黑后再出现就按默认规则组撤回。<strong>图片里的二维码解出来的链接也算</strong>（要开着码识别）：会记在这里（标「二维码」），在黑名单里同样撤回。小程序卡片里的链接不算（在「小程序」页）。<strong>链接只显示成文字，要看网页点旁边的「打开 ↗」（新标签页打开，不带来源信息；已拉黑的会先确认）</strong>，需要时用「复制」。</p>
         <div class="split" id="lkSplit">
           <div class="card">
             <div class="card-header"><h2>域名统计</h2><span class="rules-subtle" id="lkCount"></span></div>
@@ -1689,7 +1698,7 @@ body.bs-full #tab-bigscreen{padding:20px 24px;min-height:100vh;box-sizing:border
           <div class="card-header"><h2>关联账号提醒 <span class="as-badge" id="asBadge"></span></h2>
             <div class="header-actions"><select class="input-sm" id="asState" style="width:120px"><option value="open">没处理的</option><option value="all">全部</option></select>
               <button class="btn btn-ghost btn-sm" id="btnAsReload">刷新</button></div></div>
-          <div class="mn-body" style="padding-bottom:0"><p class="mn-hint" id="asHint">有人被拉黑时（手动、规则组、群主 @拉黑……任何途径），自动找出和他发过<b>完全相同</b>的链接（含参数）、码、小程序内容、但还没拉黑的其他账号——多个小号群发同一条广告时很有用。只提醒，确认后在这里一键处理。</p></div>
+          <div class="mn-body" style="padding-bottom:0"><p class="mn-hint" id="asHint">有人被拉黑时（手动、规则组、群主 @拉黑……任何途径），自动找出和他发过<b>完全相同</b>的链接（含参数）、码、小程序内容、但还没拉黑的其他账号——多个小号群发同一条广告时很有用。只提醒，确认后在这里一键处理。点 QQ 号在弹窗里看成员档案，关掉回到这里，勾选不会丢。</p></div>
           <div id="asList"><p class="empty">加载中...</p></div>
         </div>
         <div class="card">
@@ -2826,9 +2835,29 @@ var MODAL_ON_CLOSE = null;
 var MODAL_PREV_FOCUS = null;
 function modalIsOpen() { var o = document.getElementById('modalOverlay'); return !!(o && o.style.display !== 'none'); }
 // 弹窗的键盘操作：Esc = 取消 / 关闭；Tab 只在弹窗里循环。回车由获得焦点的按钮自己处理（确认弹窗打开时焦点在按钮上）
+/* 浮层层叠：弹窗、成员档案浮窗、详情浮窗、看大图按打开顺序叠，后开的在上面 */
+var OV_Z = 10000;
+function ovTop() { return ++OV_Z; }
+// Esc 只关最上面那一层：浮层自己带 _close；最上面是普通弹窗时交给 modalKeydown
+window.addEventListener('keydown', function(e) {
+  if (e.key !== 'Escape') return;
+  var top = ovTopmost();
+  if (!top || top.id === 'modalOverlay' || typeof top._close !== 'function') return;
+  e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation();
+  top._close();
+}, true);
+// 现在最上面的浮层（看大图 / 浮窗 / 弹窗）
+function ovTopmost() {
+  var list = $$('#imgViewer, .mbr-pop');
+  if (modalIsOpen()) list.push(document.getElementById('modalOverlay'));
+  var top = null, z = -1;
+  list.forEach(function(el) { var v = Number(el.style.zIndex || getComputedStyle(el).zIndex) || 0; if (v >= z) { z = v; top = el; } });
+  return top;
+}
 function modalKeydown(e) {
   if (!modalIsOpen()) return;
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeModal(); return; }
+  if (ovTopmost() !== document.getElementById('modalOverlay')) return;   // 上面还盖着浮窗：交给浮窗处理
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeModal(); return; }
   if (e.key !== 'Tab') return;
   var box = document.getElementById('modal');
   var items = $$('button, input, select, textarea, a[href], [tabindex]', box).filter(function(el) { return !el.disabled && el.offsetParent !== null; });
@@ -2851,6 +2880,7 @@ function showModal(title, bodyHtml, footerHtml) {
   $('#modalBody').innerHTML = bodyHtml;
   $('#modalFooter').innerHTML = footerHtml;
   $('#modalOverlay').style.display = 'flex';
+  $('#modalOverlay').style.zIndex = ovTop();   // 从浮窗里弹出的确认框要在浮窗上面
   var x = document.getElementById('btnModalClose');
   if (x) x.focus();   // 先把焦点放进弹窗（具体的弹窗再挪到自己的按钮 / 输入框上）
 }
@@ -2935,6 +2965,7 @@ function navRevealActive() {
 
 var LAST_TAB_KEY = 'gg_last_tab';
 function switchTab(tabName) {
+  if (typeof peekClose === 'function' && PEEK.kind) peekClose();
   $$('.nav-item').forEach(function(i) { i.classList.toggle('active', i.dataset.tab === tabName); });
   navRevealActive();
   $$('.mobile-nav-item').forEach(function(i) { i.classList.toggle('active', i.dataset.tab === tabName); });
@@ -5433,15 +5464,15 @@ function imgView(src, title) {
     var full = win.classList.toggle('actual');
     win.querySelector('[data-iv="fit"]').textContent = full ? '适应窗口' : '原始大小';
   };
-  var close = function() { win.remove(); document.removeEventListener('keydown', onKey, true); };
-  var onKey = function(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  win.style.zIndex = ovTop();
+  var close = function() { win.remove(); };
+  win._close = close;
   win.addEventListener('click', function(e) {
     var b = e.target.closest('[data-iv]');
     if (b) { if (b.getAttribute('data-iv') === 'close') close(); else toggle(); return; }
     if (e.target === img) { toggle(); return; }
     close();
   });
-  document.addEventListener('keydown', onKey, true);
   document.body.appendChild(win);
 }
 document.addEventListener('click', function(e) {
@@ -5868,6 +5899,39 @@ async function lkLoadStats() {
   bindPager($('#lkPager'));
 }
 /* 带链接的消息原文：保留换行，太长时在框里滚动 */
+// 「打开」按钮：data-lk-url 放链接，data-lk-state 放名单状态（block 时先确认）
+function lkOpenBtn(url, state, small) {
+  if (!/^https?:\/\//i.test(String(url || ''))) return '';
+  return '<button type="button" class="btn ' + (small ? 'btn-ghost' : 'btn-outline') + ' btn-sm lk-open" data-lk-url="' + escAttr(url) + '" data-lk-state="' + escAttr(state || '') + '" title="在新标签页打开（不带来源信息）">打开 ↗</button>';
+}
+async function lkOpen(url, state) {
+  url = String(url || '');
+  if (!/^https?:\/\//i.test(url)) { toast('只能打开 http / https 链接', 'warning'); return; }
+  if (state === 'block' && !(await mnConfirm('这个链接在黑名单里（可能是广告 / 钓鱼页），确定要打开吗？\n\n' + url, { title: '打开已拉黑的链接', okText: '仍然打开', danger: true }))) return;
+  // 插件页面在 AstrBot 的沙箱 iframe 里：不允许开新窗口时（sandbox 没有 allow-popups）改成给出链接让人复制
+  var sb = null;
+  try { sb = window.frameElement && window.frameElement.getAttribute('sandbox'); } catch (e) { sb = null; }
+  if (sb !== null && sb !== undefined && sb.split(/\s+/).indexOf('allow-popups') < 0) {
+    showModal('打开链接', '<p class="mn-hint" style="margin:0 0 8px">管理面板不允许插件页面打开新窗口，请复制后在浏览器里打开：</p>' +
+      '<textarea class="input-md" id="lkOpenBox" rows="3" style="width:100%;font-family:monospace" readonly>' + esc(url) + '</textarea>',
+      '<button class="btn btn-ghost btn-sm" id="lkOpenClose">关闭</button><button class="btn btn-primary btn-sm" id="lkOpenCopy">复制</button>');
+    $('#lkOpenClose').addEventListener('click', closeModal);
+    $('#lkOpenCopy').addEventListener('click', function() { closeModal(); cbCopy(url); });
+    var box = $('#lkOpenBox'); box.focus(); box.select();
+    return;
+  }
+  var a = document.createElement('a');
+  a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+document.addEventListener('click', function(e) {
+  var b = e.target.closest && e.target.closest('[data-lk-url]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  lkOpen(b.getAttribute('data-lk-url'), b.getAttribute('data-lk-state'));
+}, true);
 function lkMsgBox(text) {
   return '<div style="white-space:pre-wrap;word-break:break-all;max-height:7.5em;overflow:auto;border-left:3px solid var(--border);padding:2px 0 2px 8px;margin:2px 0 4px">' + esc(text) + '</div>';
 }
@@ -5907,10 +5971,7 @@ async function lkShowDetail(it) {
   if (!it || !(it.key || it.domain)) return;
   var level = it.level || 'domain', key = it.key || it.domain;
   LK.sel = { key: key, level: level, user_id: it.user_id || '' };
-  if (!$('#tab-links').classList.contains('active')) {
-    switchTab('links');
-    setTimeout(function() { mainScrollTo(document.getElementById('lkSplit')); }, 0);
-  }
+  if (peekWanted('links')) peekOpen('links');
   lkMarkSel();
   var box = $('#lkDetail');
   if (!LK.detail || LK.detail.item.key !== key || LK.detail.item.level !== level) box.innerHTML = '<div class="split-empty">加载中...</div>';
@@ -5934,7 +5995,7 @@ async function lkShowDetail(it) {
         ' <span class="mn-hint">' + t.times + ' 次 · ' + esc(mnTime(t.first_ts)) + (t.last_ts !== t.first_ts ? ' ～ ' + esc(mnTime(t.last_ts)) : '') + '</span></div>';
     }).join('') + '</details>' : '';
     var title = ((card + msg + web) || '<span class="mn-hint">消息里只有这个链接，没有别的文字</span>') + histHtml;
-    var acts = '<button class="btn btn-ghost btn-sm" data-lkd-copy="' + ui + '">复制</button>' +
+    var acts = lkOpenBtn(u.url, u.state) + '<button class="btn btn-ghost btn-sm" data-lkd-copy="' + ui + '">复制</button>' +
       (canRead && u.state !== 'block' ? '<button class="btn btn-outline btn-sm" data-lkd-title="' + ui + '">' + (u.title_state ? '重新读取' : '读取标题') + '</button>' : '') +
       (u.state === 'block' ? (u.entry === u.key ? '<button class="btn btn-outline btn-sm" data-lkd-unurl="' + ui + '">解除拉黑</button>' : '')
         : '<button class="btn btn-danger btn-sm" data-lkd-url="' + ui + '">拉黑这个链接</button>');
@@ -5957,7 +6018,7 @@ async function lkShowDetail(it) {
       '<td style="word-break:break-all">' + (r.msg_text ? lkMsgBox(r.msg_text) : '') +
       (r.form === 'qrcode' ? '<div><span class="mn-chip" title="图片里的二维码 / 葵花码解出来的链接">二维码</span></div>' : '') +
       ((r.card_title || r.card_desc) ? '<div><span class="mn-chip">卡片</span> ' + esc([r.card_source, r.card_title, r.card_desc].filter(Boolean).join(' · ')) + '</div>' : '') +
-      '<span class="mn-hint" style="font-family:monospace">' + esc(r.url) + (r.form === 'card' && !(r.card_title || r.card_desc) ? '（卡片）' : '') + '</span></td>' +
+      lkOpenBtn(r.url, '', true) + ' <span class="mn-hint" style="font-family:monospace">' + esc(r.url) + (r.form === 'card' && !(r.card_title || r.card_desc) ? '（卡片）' : '') + '</span></td>' +
       '<td style="white-space:nowrap' + (r.outcome === 'rule' ? ';color:var(--danger)' : r.outcome === 'notify' ? ';color:var(--warning)' : '') + '" title="' + escAttr(r.reason || '') + '">' + esc(r.outcome_label) + '</td></tr>';
   }).join('');
   var unread = (d.urls || []).filter(function(u) { return !u.title_state && u.state !== 'block'; }).length;
@@ -5998,6 +6059,7 @@ async function lkShowSenders(q) {
   var d = mnData(res) || {}, items = d.items || [];
   var what = q.url_hash ? (d.url || q.label || '这个链接') : (q.key + '（' + (LK_LEVEL_LABEL[q.level] || '') + '）');
   showModal('谁发过：' + (what.length > 60 ? what.slice(0, 60) + '…' : what),
+    (q.url_hash && d.url ? '<div class="mn-row" style="margin:0 0 6px"><span style="font-family:monospace;font-size:12px;word-break:break-all">' + esc(d.url) + '</span>' + lkOpenBtn(d.url, '') + '</div>' : '') +
     '<p class="mn-hint" style="margin:0 0 8px">共 ' + d.total + ' 人（记录保留期内' + (items.length < d.total ? '，按次数列出前 ' + items.length + ' 人' : '') + '）。点 QQ 号看成员档案；「只看他」在详情里只看这个人发的。</p>' +
     (items.length ? '<div style="max-height:55vh;overflow:auto"><table class="mn-table"><thead><tr><th><input type="checkbox" id="lkSAll" /></th><th>成员</th><th>次数</th><th>群</th><th>不同链接</th><th>首次 / 最近</th><th></th></tr></thead><tbody>' +
       items.map(function(x, i) {
@@ -6199,10 +6261,7 @@ async function mpListSet(it, act) {
 async function mpShowDetail(it) {
   if (!it || !it.app_key) return;
   MP.sel = { app_key: it.app_key, user_id: it.user_id || '' };
-  if (!$('#tab-miniapps').classList.contains('active')) {
-    switchTab('miniapps');
-    setTimeout(function() { mainScrollTo(document.getElementById('mpSplit')); }, 0);
-  }
+  if (peekWanted('miniapps')) peekOpen('miniapps');
   mpMarkSel();
   var box = $('#mpDetail');
   box.innerHTML = '<div class="split-empty">加载中...</div>';
@@ -6481,7 +6540,7 @@ function gfRender() {
         '<td' + (ng > 1 ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + ng + ' 个群</td><td>' + esc(gfSize(u.size)) + '</td><td style="white-space:nowrap">' + esc(mnTime(u.last)) + '</td>' +
         '<td><div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" data-gf-only="' + escAttr(u.uploader) + '">只看他的</button>' +
         '<button class="btn btn-danger btn-sm" data-gf-selup="' + escAttr(u.uploader) + '">选中他的全部文件</button>' +
-        (u.uploader ? '<button class="btn btn-ghost btn-sm" data-gf-kick="' + escAttr(u.uploader) + '">去踢人 / 拉黑</button>' : '') + '</div></td></tr>';
+        (u.uploader ? '<button class="btn btn-ghost btn-sm" data-gf-kick="' + escAttr(u.uploader) + '">踢人 / 拉黑</button>' : '') + '</div></td></tr>';
     }).join('') + '</tbody></table>' : '<p class="empty">没有符合条件的文件</p>';
     return;
   }
@@ -6524,7 +6583,7 @@ function gfOnClick(e) {
     GF.files.forEach(function(f) { if (f.uploader === up) GF.sel[gfKey(f)] = true; });
     $('#gfUploader').value = up; $('#gfView').value = 'files'; gfRender(); return;
   }
-  if ((v = t.closest('[data-gf-kick]'))) { switchTab('kick'); var box = document.getElementById('kickIds'); if (box) { box.value = v.getAttribute('data-gf-kick'); box.focus(); } }
+  if ((v = t.closest('[data-gf-kick]'))) { kickPopup(v.getAttribute('data-gf-kick')); }
 }
 function gfOnChange(e) {
   var k = e.target.getAttribute && e.target.getAttribute('data-gf-ck');
@@ -6834,8 +6893,168 @@ var MBR = { items: [], uid: '', profile: null, sub: 'groups', sel: {} };   // se
 function mbrLink(uid, text) {
   uid = String(uid || '');
   if (!/^\d{5,}$/.test(uid)) return esc(text || uid);
-  return '<a class="mbr" data-member="' + escAttr(uid) + '" title="查看 ' + escAttr(uid) + ' 的群成员档案">' + esc(text || uid) + '</a>';
+  return '<a class="mbr" data-member="' + escAttr(uid) + '" title="查看 ' + escAttr(uid) + ' 的群成员档案（浮窗）">' + esc(text || uid) + '</a>';
 }
+/* ---- 详情浮窗（码 / 小程序 / 链接）：从别的页面点进来时不跳页，把原来的详情面板临时放进浮窗，
+   里面所有按钮照常可用；关掉后面板放回原处。「在 XX 页打开」再切过去 ---- */
+var PEEK = { kind: '', el: null, node: null, holder: null };
+var PEEK_CFG = {
+  codes: { node: 'csDetail', tab: 'codes', title: '码详情', page: '码管理', split: 'csSplit' },
+  miniapps: { node: 'mpDetail', tab: 'miniapps', title: '小程序详情', page: '小程序', split: 'mpSplit' },
+  links: { node: 'lkDetail', tab: 'links', title: '链接详情', page: '链接管理', split: 'lkSplit' }
+};
+// 详情要显示在浮窗里吗：目标页面没开着，或者浮窗已经开着（浮窗里点「只看他」等）
+function peekWanted(tab) { return PEEK.kind === tab || !$('#tab-' + tab).classList.contains('active'); }
+function peekClose() {
+  if (!PEEK.el) return;
+  if (PEEK.holder && PEEK.holder.parentNode) { PEEK.holder.parentNode.insertBefore(PEEK.node, PEEK.holder); PEEK.holder.remove(); }
+  PEEK.el.remove();
+  PEEK = { kind: '', el: null, node: null, holder: null };
+}
+function peekGoPage() {
+  var cfg = PEEK_CFG[PEEK.kind];
+  if (!cfg) return;
+  peekClose();
+  mbrPopCloseAll();
+  closeModal();
+  switchTab(cfg.tab);
+  setTimeout(function() { var sp = document.getElementById(cfg.split); if (sp) mainScrollTo(sp); }, 0);
+}
+function peekOpen(kind) {
+  var cfg = PEEK_CFG[kind];
+  if (PEEK.kind === kind && PEEK.el) { PEEK.el.style.zIndex = ovTop(); return; }
+  peekClose();
+  var node = document.getElementById(cfg.node);
+  if (!node) return;
+  var win = document.createElement('div');
+  win.className = 'mbr-pop peek';
+  win.innerHTML = '<div class="mbr-pop-box" role="dialog" aria-label="' + escAttr(cfg.title) + '"><div class="mbr-pop-bar"><b>' + esc(cfg.title) + '</b>' +
+    '<span style="margin-left:auto"></span><button class="btn btn-ghost btn-sm" data-peek="page">在「' + esc(cfg.page) + '」页打开</button>' +
+    '<button class="btn btn-primary btn-sm" data-peek="close">关闭</button></div><div class="mbr-pop-body"></div></div>';
+  win.style.zIndex = ovTop();
+  var holder = document.createComment('peek');
+  node.parentNode.insertBefore(holder, node);
+  win.querySelector('.mbr-pop-body').appendChild(node);
+  document.body.appendChild(win);
+  PEEK = { kind: kind, el: win, node: node, holder: holder };
+  win._close = peekClose;
+  win.addEventListener('click', function(e) {
+    if (e.target === win) { peekClose(); return; }
+    var b = e.target.closest('[data-peek]');
+    if (b) { if (b.getAttribute('data-peek') === 'page') peekGoPage(); else peekClose(); return; }
+    if (!node.contains(e.target)) return;
+    // 详情面板原来靠所在页面转交点击，放进浮窗后由这里转交
+    if (kind === 'codes') {
+      var g = e.target.closest('[data-cs-group]');   // 按群筛选是「码管理」页的操作：切过去
+      if (g) { var gid = g.getAttribute('data-cs-group'); peekGoPage(); csFilterGroup(gid); return; }
+      csOnClick(e);
+    } else if (kind === 'miniapps') mpDetailClick(e);
+    else if (kind === 'links') lkDetailClick(e);
+  });
+}
+
+/* ---- 踢人 / 拉黑浮窗：成员档案、群文件里点「踢人 / 拉黑」不用跳到「踢人与黑名单」页 ---- */
+function kickPopup(uid, name) {
+  uid = String(uid || '');
+  var win = document.createElement('div');
+  win.className = 'mbr-pop';
+  win.innerHTML = '<div class="mbr-pop-box kick-pop" role="dialog" aria-label="踢人 / 拉黑"><div class="mbr-pop-bar"><b>踢人 / 拉黑</b><span class="mn-hint">' + esc(uid) + (name ? '（' + esc(name) + '）' : '') + '</span>' +
+    '<span style="margin-left:auto"></span><button class="btn btn-ghost btn-sm" data-kp="page" title="可以只选部分群、刷新成员缓存等">去「踢人与黑名单」页</button><button class="btn btn-ghost btn-sm" data-kp="close">关闭</button></div>' +
+    '<div class="mbr-pop-body" style="padding:14px 18px">' +
+    '<label class="qb-rg"><input type="radio" name="kpMode" value="kick" /><span class="qb-main"><b>踢出所有管理的群</b><span class="mn-hint">不拉黑，之后还能申请加群</span></span></label>' +
+    '<label class="qb-rg"><input type="radio" name="kpMode" value="block" checked /><span class="qb-main"><b>踢出并拉黑</b><span class="mn-hint">所有管理的群踢出并 QQ 拉黑，同时加入插件黑名单（申请自动拒绝、入群即踢）</span></span></label>' +
+    '<label class="qb-rg"><input type="radio" name="kpMode" value="black" /><span class="qb-main"><b>只加入黑名单</b><span class="mn-hint">先不踢；他再申请加群会被拒、进群会被踢</span></span></label>' +
+    '<div class="mn-row" style="margin-top:10px"><label>原因</label><input class="input-sm" id="kpReason" style="flex:1" placeholder="拉黑时必填，会记进黑名单和操作记录" /></div>' +
+    '<div class="mn-row"><button class="btn btn-danger btn-sm" data-kp="go">执行</button><span class="mn-hint">踢人放进批量任务逐个执行，进度在「批量任务」里看</span></div>' +
+    '<div id="kpResult"></div></div></div>';
+  win.style.zIndex = ovTop();
+  document.body.appendChild(win);
+  var close = function() { win.remove(); };
+  win._close = close;
+  win.querySelector('#kpReason').focus();
+  win.addEventListener('click', async function(e) {
+    if (e.target === win) { close(); return; }
+    var b = e.target.closest('[data-kp]');
+    if (!b) return;
+    var a = b.getAttribute('data-kp');
+    if (a === 'close') { close(); return; }
+    if (a === 'page') { close(); mbrPopCloseAll(); peekClose(); closeModal(); switchTab('kick'); var box = document.getElementById('kickIds'); if (box) { box.value = uid; box.focus(); } return; }
+    var mode = (win.querySelector('input[name="kpMode"]:checked') || {}).value, reason = win.querySelector('#kpReason').value.trim();
+    if (mode !== 'kick' && !reason) { toast('拉黑要填写原因', 'warning'); win.querySelector('#kpReason').focus(); return; }
+    var label = { kick: '踢出所有管理的群', block: '踢出并拉黑', black: '加入黑名单' }[mode];
+    if (!(await mnConfirm(label + '：' + uid + (name ? '（' + name + '）' : '') + (reason ? '\n原因：' + reason : ''), { title: '确认' + label, okText: label, danger: true }))) return;
+    b.disabled = true;
+    var box2 = win.querySelector('#kpResult'), res;
+    if (mode === 'black') {
+      res = await safePost('minimal/blacklist/add', { user_ids: uid, reason: reason });
+      b.disabled = false;
+      if (isApiError(res)) { box2.innerHTML = '<div class="mn-result err">' + esc(mnErr(res)) + '</div>'; return; }
+      var ad = mnData(res) || {};
+      box2.innerHTML = '<div class="mn-result ok">' + ((ad.added || []).length ? '已加入黑名单' : '没有加入（已在名单中，或是管理员 / 白名单）') + '</div>';
+    } else {
+      res = await safePost('minimal/kick', { user_ids: uid, block: mode === 'block', reason: reason, groups: [] }, 300000);
+      b.disabled = false;
+      if (isApiError(res)) { box2.innerHTML = '<div class="mn-result err">' + esc(mnErr(res)) + '</div>'; return; }
+      var kd = mnData(res) || {}, extra = [];
+      if (kd.blacklisted >= 0 && mode === 'block') extra.push('已加入插件黑名单（立即生效）');
+      if (kd.absent) extra.push('按本地缓存不在群里、未建任务：' + kd.absent + ' 项');
+      box2.innerHTML = mnJobCreatedHtml(kd.job, extra);
+    }
+    $$('.member-pop').forEach(function(el) { if (el._mbrp && el._mbrp.uid === uid) mbrPopup(uid, el); });   // 档案浮窗里的「已拉黑」标记跟着更新
+  });
+}
+
+/* ---- 成员档案弹窗：在当前页看成员档案（内容同「群成员查找」），盖在其它弹窗上面，关掉回到原处 ---- */
+// 每个浮窗自己记状态（el._mbrp）；最上面那个是成员档案时直接换人，否则开新的一层
+function mbrPopTop() {
+  var top = ovTopmost();
+  return top && top.classList.contains('member-pop') ? top : null;
+}
+function mbrPopClose(el) {
+  el = el || mbrPopTop() || document.querySelector('.member-pop:last-of-type');
+  if (el) el.remove();
+}
+function mbrPopCloseAll() { $$('.member-pop').forEach(function(el) { el.remove(); }); }
+function mbrPopRender(win) {
+  var st = win._mbrp, body = win.querySelector('.mbr-pop-body');
+  if (body && st.profile) body.innerHTML = mbrProfileHtml(st.profile, st.sub);
+}
+async function mbrPopup(uid, win) {
+  uid = String(uid || '');
+  win = win || mbrPopTop();
+  if (!win) {
+    win = document.createElement('div');
+    win.className = 'mbr-pop member-pop';
+    win.innerHTML = '<div class="mbr-pop-box" role="dialog" aria-label="成员档案"><div class="mbr-pop-bar"><b>成员档案</b><span class="mn-hint mbr-pop-uid"></span>' +
+      '<span style="margin-left:auto"></span><button class="btn btn-ghost btn-sm" data-mbrp="page" title="切到「群成员查找」页看">在查找页打开</button>' +
+      '<button class="btn btn-primary btn-sm" data-mbrp="close">关闭</button></div><div class="mbr-pop-body"></div></div>';
+    win._mbrp = { uid: '', profile: null, sub: 'groups', ep: 0 };
+    win._close = function() { win.remove(); };
+    document.body.appendChild(win);
+    win.addEventListener('click', function(e) {
+      var st = win._mbrp;
+      if (e.target === win) { win.remove(); return; }
+      var b = e.target.closest('[data-mbrp]');
+      if (b) { var a = b.getAttribute('data-mbrp'), u = st.uid; win.remove(); if (a === 'page') { mbrPopCloseAll(); peekClose(); closeModal(); mbrGo(u); } return; }
+      var sub = e.target.closest('[data-mbr-sub]');
+      if (sub) { st.sub = sub.getAttribute('data-mbr-sub'); mbrPopRender(win); return; }
+      if (st.profile) mbrProfileAction(e.target, st.profile, function(navigate) { mbrPopCloseAll(); peekClose(); if (navigate) closeModal(); });
+    });
+  }
+  win.style.zIndex = ovTop();
+  var st = win._mbrp;
+  st.uid = uid; st.profile = null; st.sub = 'groups';
+  var ep = ++st.ep;
+  win.querySelector('.mbr-pop-uid').textContent = uid;
+  win.querySelector('.mbr-pop-body').innerHTML = '<div class="split-empty">加载中...</div>';
+  var res = await safeGet('minimal/member/profile', { user_id: uid });
+  if (ep !== st.ep || !win.isConnected) return;
+  if (isApiError(res)) { win.querySelector('.mbr-pop-body').innerHTML = '<div class="split-empty">' + esc(mnErr(res)) + '</div>'; return; }
+  st.profile = mnData(res);
+  mbrPopRender(win);
+}
+// 这些地方点 QQ 号弹窗看档案，不离开当前页（关联账号提醒、各种弹窗、成员档案弹窗本身）
+var MBR_POPUP_SCOPES = '#asList, #modal, .mbr-pop';
 function mbrGo(uid) {
   switchTab('member');
   $('#mbrQuery').value = uid;
@@ -6845,6 +7064,7 @@ document.addEventListener('click', function(e) {
   var a = e.target.closest && e.target.closest('[data-member]');
   if (!a) return;
   e.preventDefault(); e.stopPropagation();
+  if (a.closest(MBR_POPUP_SCOPES) || !a.closest('#tab-member')) { mbrPopup(a.getAttribute('data-member')); return; }
   if (typeof closeModal === 'function') { try { closeModal(); } catch (err) { /* 没有弹窗 */ } }
   mbrGo(a.getAttribute('data-member'));
 }, true);
@@ -6939,8 +7159,10 @@ async function mbrOpen(uid) {
 }
 function mbrGroupName(gid, fallback) { return fallback || cuGroupName(gid) || gid; }
 function mbrRenderProfile() {
-  var p = MBR.profile;
-  if (!p) return;
+  if (!MBR.profile) return;
+  $('#mbrProfile').innerHTML = mbrProfileHtml(MBR.profile, MBR.sub);
+}
+function mbrProfileHtml(p, sub) {
   var tags = [];
   if (p.plugin_admin) tags.push('<span class="cb-tag allowed">插件管理员</span>');
   if (p.whitelisted) tags.push('<span class="cb-tag allowed">白名单</span>');
@@ -6948,18 +7170,17 @@ function mbrRenderProfile() {
   var codes = p.codes || {}, mp = p.miniapps || {}, lks = p.links || {}, files = p.files || {}, leaves = p.leaves || {}, vio = p.violations || {}, ops = p.ops || {};
   var subs = [['groups', '所在的群', p.groups.length], ['codes', '码', codes.code_count || 0], ['miniapps', '小程序', (mp.apps || []).length], ['links', '链接', (lks.domains || []).length],
     ['files', '群文件', files.total || 0], ['leaves', '退群', (leaves.summary || {}).total || 0], ['violations', '违规', vio.total || 0], ['ops', '操作记录', (ops.items || []).length]];
-  $('#mbrProfile').innerHTML =
-    '<div class="card-header"><div style="display:flex;gap:12px;align-items:center;min-width:0">' + dupAvatar({ user_id: p.user_id, avatar: p.avatar }, 48) +
+  return '<div class="card-header"><div style="display:flex;gap:12px;align-items:center;min-width:0">' + dupAvatar({ user_id: p.user_id, avatar: p.avatar }, 48) +
     '<div style="min-width:0"><div style="font-size:15px;font-weight:600">' + esc(p.name || p.user_id) + ' ' + tags.join(' ') + '</div>' +
     '<div class="mn-hint">' + esc(p.user_id) + ' · 在 ' + p.groups.length + ' 个群' + (p.names.length > 1 ? ' · 其它名片：' + esc(p.names.slice(1, 5).join('、')) : '') + '</div></div></div>' +
     '<div class="header-actions"><button class="btn btn-ghost btn-sm" data-mbr-act="copy">复制 QQ</button>' +
     '<button class="btn btn-outline btn-sm" data-mbr-act="assoc" title="和他发过完全相同的链接 / 码 / 小程序的其他账号">关联账号</button>' +
     '<button class="btn btn-outline btn-sm" data-mbr-act="kick">踢人 / 拉黑</button></div></div>' +
-    '<div class="subtabs">' + subs.map(function(t) { return '<button class="subtab' + (MBR.sub === t[0] ? ' on' : '') + '" data-mbr-sub="' + t[0] + '">' + t[1] + '<span class="n">' + t[2] + '</span></button>'; }).join('') + '</div>' +
-    '<div class="log-container" id="mbrSub">' + mbrSubHtml(MBR.sub) + '</div>';
+    '<div class="subtabs">' + subs.map(function(t) { return '<button class="subtab' + (sub === t[0] ? ' on' : '') + '" data-mbr-sub="' + t[0] + '">' + t[1] + '<span class="n">' + t[2] + '</span></button>'; }).join('') + '</div>' +
+    '<div class="log-container mbr-sub">' + mbrSubHtml(sub, p) + '</div>';
 }
-function mbrSubHtml(sub) {
-  var p = MBR.profile, t = function(head, rows, empty) { return rows.length ? '<table class="mn-table"><thead><tr>' + head.map(function(h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>' : '<p class="empty">' + empty + '</p>'; };
+function mbrSubHtml(sub, prof) {
+  var p = prof || MBR.profile, t = function(head, rows, empty) { return rows.length ? '<table class="mn-table"><thead><tr>' + head.map(function(h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>' : '<p class="empty">' + empty + '</p>'; };
   var role = { owner: '群主', admin: '管理员', member: '成员' };
   if (sub === 'groups') {
     var cov = p.coverage || {};
@@ -6994,7 +7215,7 @@ function mbrSubHtml(sub) {
     }).join('');
     return (doms ? '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px"><span class="mn-hint">按主域名：</span>' + doms + '</div>' : '') +
       t(['链接', '次数', '群', '还有谁发过', '最近'], (lk.links || []).map(function(a, i) {
-        return '<tr><td style="word-break:break-all"><span style="font-family:monospace;font-size:12px">' + esc(a.url) + '</span> ' + lkStateTag(a.state) +
+        return '<tr><td style="word-break:break-all"><span style="font-family:monospace;font-size:12px">' + esc(a.url) + '</span> ' + lkStateTag(a.state) + ' ' + lkOpenBtn(a.url, a.state, true) +
           (a.form === 'qrcode' ? ' <span class="mn-chip">二维码</span>' : a.form === 'card' ? ' <span class="mn-chip">卡片</span>' : '') +
           (a.title ? '<br><span class="mn-hint">「' + esc(a.title) + '」</span>' : '') + '</td>' +
           '<td><strong>' + a.total + '</strong>' + (a.ruled ? '<div class="mn-hint" style="color:var(--danger)">撤回 ' + a.ruled + '</div>' : '') + '</td><td>' + a.groups + ' 个</td>' +
@@ -7048,8 +7269,11 @@ async function mbrOnClick(e) {
   }
   if ((v = t.closest('[data-mbr-open]'))) { mbrOpen(v.getAttribute('data-mbr-open')); return; }
   if ((v = t.closest('[data-mbr-sub]'))) { MBR.sub = v.getAttribute('data-mbr-sub'); mbrRenderProfile(); return; }
-  var p = MBR.profile;
-  if (!p) return;
+  if (MBR.profile) mbrProfileAction(t, MBR.profile, function() {});
+}
+// 档案里的操作。leave：要跳到别的页面 / 打开别的弹窗前调用（弹窗里用来先关掉成员弹窗）
+function mbrProfileAction(t, p, leave) {
+  var v;
   if ((v = t.closest('[data-mbr-code]'))) { var c = (p.codes.codes || [])[Number(v.getAttribute('data-mbr-code'))]; if (c) csShowDetail({ code_hash: c.code_hash, user_id: '' }); return; }
   if ((v = t.closest('[data-mbr-lkurl]'))) { var lku = ((p.links || {}).links || [])[Number(v.getAttribute('data-mbr-lkurl'))]; if (lku) lkShowSenders({ url_hash: lku.url_hash, label: lku.url }); return; }
   if ((v = t.closest('[data-mbr-lk]'))) { var lkd = ((p.links || {}).domains || [])[Number(v.getAttribute('data-mbr-lk'))]; if (lkd) lkShowDetail({ level: 'domain', domain: lkd.domain, user_id: p.user_id }); return; }
@@ -7058,7 +7282,8 @@ async function mbrOnClick(e) {
     var act = v.getAttribute('data-mbr-act');
     if (act === 'copy') cbCopy(p.user_id);
     if (act === 'assoc') { asShowUser(p.user_id); return; }
-    if (act === 'kick') { switchTab('kick'); var box = document.getElementById('kickIds'); if (box) { box.value = p.user_id; box.focus(); } }
+    if (act === 'kick') { kickPopup(p.user_id, p.name); return; }
+    if (act !== 'copy') leave(true);
     if (act === 'files') { switchTab('files'); setTimeout(function() { GF.files.forEach(function(f) { if (f.uploader === p.user_id) GF.sel[gfKey(f)] = true; }); $('#gfUploader').value = p.user_id; $('#gfView').value = 'files'; gfRender(); }, 600); }
     if (act === 'scan') {
       switchTab('files');
@@ -7135,11 +7360,11 @@ function csTagHtml(state) {
   return state === 'allow' ? '<span class="cb-tag allowed">白名单</span> ' : (state === 'block' ? '<span class="cb-tag blocked">已拉黑</span> ' : '');
 }
 function csThumb(src, alt) { return src ? '<img class="si-thumb" alt="' + escAttr(alt || '码') + '" src="' + escAttr(src) + '" />' : '<span class="si-noimg">无图</span>'; }
-// 码详情：显示在「码管理」右栏；从别的页面（大屏、看板、成员档案）点进来会先跳到「码管理」
+// 码详情：显示在「码管理」右栏；从别的页面（大屏、看板、成员档案）点进来时在浮窗里显示，可「在码管理页打开」
 async function csShowDetail(it) {
   if (!it || !(it.code_hash || it.text)) return;
   CS.sel = { kind: 'code', code_hash: it.code_hash || '', text: it.text || '', user_id: it.user_id || '' };
-  if (!$('#tab-codes').classList.contains('active')) { switchTab('codes'); csScrollToSplit(); }
+  if (peekWanted('codes')) peekOpen('codes');
   csMarkSel();
   var box = $('#csDetail');
   box.innerHTML = '<div class="split-empty">加载中...</div>';
@@ -7185,8 +7410,8 @@ async function csShowDetail(it) {
 // 某人发过的全部码：同样显示在右栏
 async function cuShowUser(userId) {
   CS.sel = { kind: 'user', user_id: String(userId) };
-  if (!$('#tab-codes').classList.contains('active')) { switchTab('codes'); csScrollToSplit(); }
-  if (CS.view !== 'user') csSetView('user');
+  if (peekWanted('codes')) peekOpen('codes');
+  else if (CS.view !== 'user') csSetView('user');
   csMarkSel();
   var box = $('#csDetail');
   box.innerHTML = '<div class="split-empty">加载中...</div>';
