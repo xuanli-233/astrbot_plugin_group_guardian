@@ -77,6 +77,7 @@ MINIMAL_CONFIG_KEYS = (
     "code_store_ttl_hours", "code_stats_keep_days", "code_stats_keep_hours",
     "link_store_hours", "miniapp_store_hours", "log_image_hours", "leave_log_image_hours",
     "directory_group_ttl", "directory_member_ttl", "name_guard_enabled", "assoc_alert_enabled", "assoc_max_share",
+    "report_enabled", "report_handle_admin_only", "report_msg_count", "report_ack_seconds",
     "live_log_enabled", "live_log_show_text", "live_log_size",
     "code_board_enabled", "code_board_size",
     "auto_accept_friend_enabled", "auto_accept_friend_scope", "auto_accept_invite_enabled",
@@ -584,6 +585,21 @@ class MinimalWebMixin:
             sent=str(args.get("sent", "") or ""),
         )
         return jsonify({"status": "success", "data": data})
+
+    async def _web_minimal_reports(self):
+        """成员举报（report.py）。state=open 只看没处理的，all 全部。"""
+        state = str(quart_request.args.get("state", "") or "open")
+        return jsonify({"status": "success", "data": self._rp_list(state=state)})
+
+    async def _web_minimal_reports_handle(self):
+        """处理一条举报：action = kick / block / recall / ignore / ""（重新打开）。"""
+        data = await self._minimal_body()
+        action = str(data.get("action") or "")
+        log = self._web_log()
+        client = await self._get_client() if action in ("kick", "block", "recall") else None
+        text = await self._rp_apply(client, self._safe_int(data.get("id"), 0), action, operator=log.get("operator") or "",
+                                    source="WebUI", reason=str(data.get("reason") or "").strip())
+        return jsonify({"status": "success", "data": {"text": text, "list": self._rp_list(state=str(data.get("state") or "open"))}})
 
     async def _web_minimal_assoc_alerts(self):
         """关联账号提醒（assoc.py）。state=open 只看没处理的，all 全部。"""

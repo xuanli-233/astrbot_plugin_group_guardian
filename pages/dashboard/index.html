@@ -581,6 +581,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","P
     .as-badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:var(--danger);color:#fff;font-size:12px;line-height:18px;text-align:center;vertical-align:middle}
     .as-alert{border-top:1px solid var(--border);padding:10px 16px}
     .as-alert.done{opacity:.6}
+    .rp-content{margin:2px 0 4px;padding:6px 10px;border-radius:6px;background:var(--bg);font-size:13px;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto}
     .as-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
     .as-acts{display:flex;gap:6px}
     .as-shared{font-size:12px;margin:1px 0}
@@ -1693,6 +1694,20 @@ body.bs-full #tab-bigscreen{padding:20px 24px;min-height:100vh;box-sizing:border
               <p class="mn-hint">次数填 1 = 一退群就拉黑。按「退群记录」计次（所有群合计，被踢不算），关闭退群记录时只能按 1 次处理。</p>
             </div>
           </div>
+        </div>
+        <div class="card" id="rpCard">
+          <div class="card-header"><h2>成员举报 <span class="as-badge" id="rpBadge"></span></h2>
+            <div class="header-actions"><select class="input-sm" id="rpState" style="width:120px"><option value="open">没处理的</option><option value="all">全部</option></select>
+              <button class="btn btn-ghost btn-sm" id="btnRpReload">刷新</button></div></div>
+          <div class="mn-body" style="padding-bottom:0">
+            <p class="mn-hint">群成员<b>引用</b>一条广告消息并 <b>@机器人</b>（可以带几个字当理由）就是举报。举报发到勾选了「成员举报」的转发群：一个合并转发「成员举报详情」（被举报的原消息 + 被举报人所在的群、各群等级、共在几个群、违规记录、最近几条消息，举报人所在的群和等级），再跟一条「🚩 成员举报」简短提示，和违规备份区分开。在转发群里<b>回复</b>提示或详情写「<b>踢</b>」「<b>拉黑 理由</b>」「<b>撤回</b>」「<b>忽略</b>」直接处理；这里也能处理。同一条消息多人举报只算一单。群主 / 管理员 / 白名单的消息不能举报，每人 10 分钟最多举报 5 次。</p>
+            <div id="rpWarn"></div>
+          </div>
+          <div class="settings-list" id="rpSwitches"></div>
+          <div class="mn-body" style="padding-top:6px;padding-bottom:6px">
+            <div class="mn-row"><label>附上被举报人最近</label><input type="number" min="0" max="20" class="input-sm" id="rpMsgCount" style="width:70px" /><span>条消息；「已收到举报」</span><input type="number" min="0" max="600" class="input-sm" id="rpAckSec" style="width:70px" /><span>秒后撤回（0 = 不撤回）</span><button class="btn btn-primary btn-sm" id="btnRpSave">保存</button></div>
+          </div>
+          <div id="rpList"><p class="empty">加载中...</p></div>
         </div>
         <div class="card" id="asCard">
           <div class="card-header"><h2>关联账号提醒 <span class="as-badge" id="asBadge"></span></h2>
@@ -3726,6 +3741,10 @@ var MANUAL_SETTING_KEYS = {
   blacklist_scan_members_enabled: true,
   blacklist_native_block_enabled: true,
   owner_at_blacklist_enabled: true,
+  report_enabled: true,
+  report_handle_admin_only: true,
+  report_msg_count: true,
+  report_ack_seconds: true,
   keyword_guard_enabled: true,
   keyword_rules: true,
   backup_enabled: true,
@@ -4502,6 +4521,10 @@ var MN_SWITCHES = {
   ],
   wxSwitches: [
     { key: 'wxcode_enabled', label: '启用葵花码识别', desc: '需要先接入识别模块' }
+  ],
+  rpSwitches: [
+    { key: 'report_enabled', label: '允许成员举报', desc: '引用消息并 @机器人 就是举报；没有转发群勾选「成员举报」时不接管（交给其它插件）' },
+    { key: 'report_handle_admin_only', label: '只有转发群的群主 / 管理员能处理', desc: '关闭时转发群里任何人回复举报通知都能踢人 / 拉黑' }
   ],
   obSwitches: [
     { key: 'owner_at_blacklist_enabled', label: '总开关', desc: '下面没有单独设置的群跟随这里；单独设为「开放」「关闭」的群不受总开关影响' }
@@ -7950,6 +7973,71 @@ function mnRenderBlacklist() {
     });
   });
 }
+/* ---- 成员举报（report.py） ---- */
+var RP = { items: [] };
+var RP_ACT = { kick: '踢出', block: '全群拉黑', recall: '撤回', ignore: '忽略', '': '重新打开' };
+function rpGroupText(gid, name) { return esc(name || ubGroupName(gid)) + (name ? ' <span class="mn-hint">' + esc(gid) + '</span>' : ''); }
+async function rpLoad() {
+  var res = await safeGet('minimal/reports', { state: $('#rpState').value });
+  if (isApiError(res)) { $('#rpList').innerHTML = '<p class="empty">' + esc(mnErr(res)) + '</p>'; return; }
+  var d = mnData(res) || {};
+  RP.items = d.items || [];
+  $('#rpBadge').textContent = d.open ? d.open : '';
+  $('#rpBadge').style.display = d.open ? '' : 'none';
+  var warn = [];
+  if (!(d.targets || []).length) warn.push('还没有转发群勾选「成员举报」，成员 @机器人 举报不会被接管。到「识别服务与转发群 → 转发群」里勾选。');
+  if (!d.enabled) warn.push('「允许成员举报」关着。');
+  $('#rpWarn').innerHTML = warn.length ? '<p class="mn-hint" style="color:var(--warning)">' + esc(warn.join(' ')) + '</p>' : '';
+  $('#rpList').innerHTML = RP.items.length ? RP.items.map(function(r, i) {
+    var reps = (r.reporters || []);
+    var repText = reps.slice(0, 5).map(function(x) { return mbrLink(x.user_id, x.name ? x.name + '（' + x.user_id + '）' : x.user_id); }).join('、') + (reps.length > 5 ? ' 等' : '');
+    var acts = r.state === 'block' ? '' :
+      '<button class="btn btn-outline btn-sm" data-rp="' + i + ':kick">踢出</button><button class="btn btn-danger btn-sm" data-rp="' + i + ':block">全群拉黑</button>' +
+      '<button class="btn btn-ghost btn-sm" data-rp="' + i + ':recall">撤回</button>' + (r.state ? '' : '<button class="btn btn-ghost btn-sm" data-rp="' + i + ':ignore">忽略</button>');
+    if (r.state) acts += '<button class="btn btn-ghost btn-sm" data-rp="' + i + ':">重新打开</button>';
+    return '<div class="as-alert' + (r.state ? ' done' : '') + '"><div class="as-head"><div><b>#' + r.id + '</b> · ' + rpGroupText(r.group_id, r.group_name) +
+      ' · <span class="mn-hint">' + esc(mnTime(r.ts)) + '</span> · 被举报：' + mbrLink(r.target_id, r.target_name ? r.target_name + '（' + r.target_id + '）' : r.target_id) +
+      (r.blacklisted && r.state !== 'block' ? ' <span class="cb-tag blocked">已在黑名单</span>' : '') +
+      (r.state ? ' <span class="mn-chip">' + esc(r.state_name) + (r.handler ? ' · ' + esc(r.handler) : '') + '</span>' : '') + '</div>' +
+      '<div class="as-acts">' + acts + '</div></div>' +
+      '<div class="rp-content">' + esc(r.content || '（没有文字内容，看转发群里的合并转发）') + '</div>' +
+      '<div class="mn-hint">' + reps.length + ' 人举报：' + repText + (r.reason ? ' · 理由：' + esc(r.reason) : '') + (r.note ? ' · 处理备注：' + esc(r.note) : '') + '</div></div>';
+  }).join('') : '<p class="empty">' + ($('#rpState').value === 'open' ? '没有待处理的举报' : '还没有举报') + '</p>';
+}
+async function rpOnClick(e) {
+  var b = e.target.closest('[data-rp]');
+  if (!b) return;
+  var p = b.getAttribute('data-rp').split(':'), r = RP.items[Number(p[0])], act = p[1] || '';
+  if (!r) return;
+  var reason = '';
+  if (act === 'block') {
+    reason = await promptModal({ title: '举报 #' + r.id + '：全群拉黑 ' + r.target_id, label: '在所有管理的群踢出并 QQ 拉黑，同时加入插件黑名单，并撤回被举报的消息。\n\n拉黑原因：', value: r.reason || '发广告（成员举报）', okText: '全群拉黑' });
+    if (reason === null) return;
+    if (!reason) { toast('请填写拉黑原因', 'warning'); return; }
+  } else if (act === 'kick') {
+    if (!(await mnConfirm('从群 ' + (r.group_name || r.group_id) + ' 踢出 ' + r.target_id + '，并撤回被举报的消息？', { title: '举报 #' + r.id + '：踢出', okText: '踢出', danger: true }))) return;
+  }
+  b.disabled = true;
+  var res = await safePost('minimal/reports/handle', { id: r.id, action: act, reason: reason, state: $('#rpState').value }, 120000);
+  b.disabled = false;
+  if (isApiError(res)) { toast(mnErr(res), 'error'); return; }
+  var d = mnData(res) || {};
+  toast(d.text || '已处理', /失败|没踢成|不存在|不处理/.test(d.text || '') ? 'warning' : 'success');
+  rpLoad();
+}
+function rpFillInputs() {
+  var v = function(key, dft) { var x = mnCfg(key); return (x === undefined || x === null || x === '') ? dft : x; };
+  $('#rpMsgCount').value = v('report_msg_count', 5);
+  $('#rpAckSec').value = v('report_ack_seconds', 15);
+}
+function rpSave() {
+  var n = Number($('#rpMsgCount').value), sec = Number($('#rpAckSec').value);
+  if (!(n >= 0 && n <= 20) || !(sec >= 0 && sec <= 600) || Math.floor(n) !== n || Math.floor(sec) !== sec) {
+    toast('消息条数填 0–20，秒数填 0–600 的整数', 'warning'); return;
+  }
+  mnSaveConfig({ report_msg_count: n, report_ack_seconds: sec }, '已保存');
+}
+
 /* ---- 关联账号提醒（assoc.py） ---- */
 var AS = { items: [] };
 var AS_KIND = { link: '链接', code: '码', miniapp: '小程序' };
@@ -8111,6 +8199,9 @@ async function loadKick() {
   if (!await mnLoadOverview()) return;
   mnRenderSwitches('kickSwitches');
   mnRenderSwitches('obSwitches');
+  mnRenderSwitches('rpSwitches');
+  rpFillInputs();
+  rpLoad();
   obLoad();
   asLoad();
   mnRenderSwitches('leaveRecallSwitches');
@@ -9917,6 +10008,10 @@ function initMinimalPages() {
   bindIfExists('csGroup', function() { CS.page = 1; csLoadStats(); }, 'change');
   bindIfExists('btnSaReload', function() { loadStorage(); });
   bindIfExists('asList', asOnClick);
+  bindIfExists('rpList', rpOnClick);
+  bindIfExists('btnRpReload', rpLoad);
+  bindIfExists('rpState', rpLoad, 'change');
+  bindIfExists('btnRpSave', rpSave);
   bindIfExists('btnAsReload', asLoad);
   bindIfExists('asState', asLoad, 'change');
   bindIfExists('btnRetSave', retSave);

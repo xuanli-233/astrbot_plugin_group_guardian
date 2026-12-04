@@ -47,6 +47,7 @@ from .storage_admin import StorageAdminMixin
 from .retention import RetentionMixin
 from .name_guard import NameGuardMixin
 from .assoc import AssocMixin
+from .report import ReportMixin
 from .web_minimal import MinimalWebMixin
 from .membership import MembershipMixin
 from .moderation import ModerationMixin
@@ -59,7 +60,7 @@ from .web_identity import WebIdentityMixin
 
 
 @register(PLUGIN_NAME, "zhaisir（原作者）、xuanli-233（二次开发）", "QQ群智能守护者（精简版）- 多群管理工具集", PLUGIN_VERSION, "https://github.com/xuanli-233/astrbot_plugin_group_guardian")
-class Main(ModerationMixin, MembershipMixin, GroupBlacklistMixin, LeaveRecallMixin, LeaveFilesMixin, JoinLockMixin, LeaveLogMixin, LiveLogMixin, BatchQueueMixin, CodeBoardMixin, AutoAcceptMixin, MsgMaskMixin, BotNotifyMixin, GroupBroadcastMixin, GroupNameTaskMixin, GroupDirectoryMixin, DuplicateMemberMixin, OperationLogMixin, KeywordGuardMixin, CodeLimitMixin, CardParseMixin, CodePipelineMixin, ImageRecognizerMixin, MessageBackupMixin, BackupRoutesMixin, MediaStoreMixin, RuleGroupMixin, MiniAppMixin, LinkGuardMixin, CommandCenterMixin, GroupFilesMixin, MemberLookupMixin, OwnerBlacklistMixin, StorageAdminMixin, RetentionMixin, NameGuardMixin, AssocMixin, SchedulerMixin, MinimalWebMixin, WebMixin, WebIdentityMixin, OneBotMixin, UtilitiesMixin, Star):
+class Main(ModerationMixin, MembershipMixin, GroupBlacklistMixin, LeaveRecallMixin, LeaveFilesMixin, JoinLockMixin, LeaveLogMixin, LiveLogMixin, BatchQueueMixin, CodeBoardMixin, AutoAcceptMixin, MsgMaskMixin, BotNotifyMixin, GroupBroadcastMixin, GroupNameTaskMixin, GroupDirectoryMixin, DuplicateMemberMixin, OperationLogMixin, KeywordGuardMixin, CodeLimitMixin, CardParseMixin, CodePipelineMixin, ImageRecognizerMixin, MessageBackupMixin, BackupRoutesMixin, MediaStoreMixin, RuleGroupMixin, MiniAppMixin, LinkGuardMixin, CommandCenterMixin, GroupFilesMixin, MemberLookupMixin, OwnerBlacklistMixin, StorageAdminMixin, RetentionMixin, NameGuardMixin, AssocMixin, ReportMixin, SchedulerMixin, MinimalWebMixin, WebMixin, WebIdentityMixin, OneBotMixin, UtilitiesMixin, Star):
     """插件主类。所有 AstrBot 装饰器注册入口，业务逻辑委托给 mixin 模块。"""
 
     def __init__(self, context: Context, config: AstrBotConfig = None):
@@ -322,6 +323,22 @@ class Main(ModerationMixin, MembershipMixin, GroupBlacklistMixin, LeaveRecallMix
                 LeaveLogMixin._ll_track_event(self, event)
         except Exception as e:
             logger.debug(f"[GroupMgr] 记录群消息出错: {e}")
+    # 成员举报（report.py）：引用一条消息并 @机器人 = 举报，发到转发群；转发群里回复举报通知「踢 / 拉黑 / 撤回 / 忽略」= 处理。
+    # 注册在群主 @拉黑、审核入口之前；处理了就 stop_event，其它消息原样往下走。
+    @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)
+    @filter.platform_adapter_type(filter.PlatformAdapterType.AIOCQHTTP)
+    async def _on_member_report(self, event: AiocqhttpMessageEvent):
+        try:
+            reply = await ReportMixin._rp_handle(self, event)
+        except Exception as e:
+            logger.warning(f"[GroupMgr] 成员举报处理出错: {e}")
+            return
+        if reply is None:
+            return
+        if reply:
+            yield event.plain_result(reply)
+        event.stop_event()
+
     # 群主 @ 全群拉黑（owner_blacklist.py）：「@某人 全群拉黑 理由」；群主 / 插件管理员单独 @机器人 拿到指令帮助。
     # 注册在审核入口之前；处理了就 stop_event，其它消息原样往下走。
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)

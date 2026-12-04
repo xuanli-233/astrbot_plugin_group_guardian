@@ -601,6 +601,30 @@
         "default": true,
         "hint": "只提醒不处理。在 WebUI「踢人与黑名单 → 关联账号提醒」查看并一键处理；转发群勾选「关联账号提醒」会收到消息"
     },
+    "report_enabled": {
+        "description": "成员举报：群成员引用一条消息并 @机器人 就能举报",
+        "type": "bool",
+        "default": true,
+        "hint": "举报发到勾选了「成员举报」的转发群（带被举报人所在的群、等级、违规记录、最近消息，举报人的群和等级）。在转发群回复举报通知写「踢 / 拉黑 理由 / 撤回 / 忽略」直接处理。没有转发群收「成员举报」时不接管。可以按群单独关闭"
+    },
+    "report_handle_admin_only": {
+        "description": "成员举报：只有转发群的群主 / 管理员能处理",
+        "type": "bool",
+        "default": false,
+        "hint": "关闭时转发群里任何人回复举报通知都能踢人 / 拉黑，转发群里只放信得过的人"
+    },
+    "report_msg_count": {
+        "description": "成员举报：附上被举报人最近几条消息",
+        "type": "int",
+        "default": 5,
+        "hint": "0–20，0 = 不附。来自退群记录的本地消息记录（所有管理的群），不够时拉一次本群历史消息补"
+    },
+    "report_ack_seconds": {
+        "description": "成员举报：「已收到举报」的回复多少秒后撤回",
+        "type": "int",
+        "default": 15,
+        "hint": "0 = 不撤回。范围 0–600"
+    },
     "assoc_max_share": {
         "description": "关联账号提醒：同一个内容发过的人超过这么多就不算关联",
         "type": "int",

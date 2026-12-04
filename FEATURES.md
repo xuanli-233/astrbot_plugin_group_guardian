@@ -165,6 +165,7 @@ main.py               入口：继承所有 Mixin，向 AstrBot 注册指令 / �
 ├─ leave_files.py     退群 / 被踢后删除他上传的群文件
 ├─ join_lock.py       踢人后暂停加群：被踢后改成禁止加群几小时，到点恢复
 ├─ storage_admin.py   存储管理：占用统计、删除旧记录、孤儿文件、重新压缩图片、整理数据库
+├─ report.py          成员举报：引用消息 @机器人 举报，带辅助信息发到转发群，转发群回复「踢 / 拉黑 / 撤回 / 忽略」处理
 ├─ assoc.py           关联账号提醒：被拉黑的人发过的完全相同的链接 / 码 / 小程序还有谁发过
 ├─ name_guard.py      群名片 / 昵称打广告：整理名字、发言 / 改名片 / 入群 / 刷新成员时检查，改名片、先改名片再踢
 ├─ retention.py       保留时长统一按小时：旧的按天配置换算一次，WebUI 集中设置
@@ -254,6 +255,7 @@ main.py               入口：继承所有 Mixin，向 AstrBot 注册指令 / �
 | 黑名单用户入群即踢 | `group_blacklist.py` | `blacklist_kick_on_join` | 启用 |
 | 踢出已在群里的黑名单用户（机器人后进的群：新建的群、刚被拉进的群里早就在的人，收不到入群通知）：每次从协议端拉到某个群的成员列表（后台补齐、WebUI 刷新、踢人前查询）后检查有没有黑名单用户，有就踢出（按 `blacklist_native_block_enabled` 决定是否 QQ 拉黑），操作记录「黑名单成员清理」，原因里写触发方式和拉黑原因；机器人进新群 5 秒后立即拉一次该群成员，被设为管理员时按缓存再扫一遍（刚进群时往往还不是管理员）。群主、管理员（机器人不是群主时）、插件管理员、白名单用户跳过不试；机器人不是管理员时不试；同一个人在同一个群踢失败后 1 小时内不重试 | `group_blacklist._bl_scan_*`，触发点在 `group_directory._dir_members` / `_dir_handle_notice` | `blacklist_scan_members_enabled` | 启用 |
 | 群主 @成员 全群拉黑：「@某人 全群拉黑 理由」，仅群主和插件管理员（群超管、群管理员不行），理由必填，可 @ 多人；踢人进批量任务（和 /全群踢黑 一样），完成后在发起的群发结果；黑名单来源「群内@拉黑」。其他人带 @ 发了 30 秒内提示一次，只是聊天提到不理。群主 / 插件管理员单独 @机器人 回复能用的指令。WebUI「踢人与黑名单」有总开关和逐群「开放 / 关闭 / 跟随总开关」 | `owner_blacklist.py`，入口 `main._on_owner_at_blacklist`（审核之前），接口 `GET /minimal/owner_blacklist`、`POST /minimal/owner_blacklist/groups` | `owner_at_blacklist_enabled`（可按群覆盖） | 启用 |
+| 成员举报：群成员引用一条消息并 @机器人（可带理由）= 举报；发到勾选「成员举报」的转发群：合并转发「[成员举报 #N] 详情」+ 一条简短提示「🚩 成员举报 #N」（和违规备份的合并转发区分开；详情里有群名 / 群号、理由；被举报人各管理群的群名 / 群号 / 等级 / 身份、共在几个群、违规记录、退群 / 被踢次数、之前被举报次数、最近 N 条消息；举报人各管理群的群名 / 群号 / 等级）。转发群回复提示或详情写「踢 / 拉黑 理由 / 撤回 / 忽略」处理（踢、拉黑先撤回原消息；拉黑走批量任务）。同一条消息多人举报只算一单；群主 / 管理员 / 白名单的消息不能举报；每人 10 分钟最多 5 次；没有转发群收「成员举报」时不接管。WebUI「踢人与黑名单 → 成员举报」可看、可处理 | `report.py`（表 `reports` / `report_msgs`），入口 `main._on_member_report`（群主 @拉黑和审核之前），接口 `GET /minimal/reports`、`POST /minimal/reports/handle` | `report_enabled`（可按群覆盖）、`report_handle_admin_only`、`report_msg_count`、`report_ack_seconds` | 启用；任何人可处理；5 条；15 秒 |
 | 手动扫描黑名单用户（WebUI 插件用户黑名单卡片）：「扫描所有群的黑名单用户」按群成员缓存对照所有群并踢出，不拉成员列表（没缓存的群列出来）；「加入后马上踢出已经在群里的」加入黑名单后只扫这几个人。不看自动扫描开关和失败冷却；结果列出踢出 / 失败 / 没踢的原因 / 跳过的群，操作记录「黑名单扫描」 | `group_blacklist._bl_scan_all`，接口 `POST /minimal/blacklist/scan` | — | — |
 | 踢黑名单时 QQ 原生拉黑 | `onebot.py:_kick_member` | `blacklist_native_block_enabled` | 启用 |
 | 退群自动拉黑（全群通用）：`leave_auto_blacklist_days` 天内主动退群达到 `leave_auto_blacklist_times` 次才拉黑（按退群记录计次，被踢不算；次数 1 = 一退群就拉黑。协议端上报为主动退群但操作人是别人时按被踢算；同一次退群的重复通知——同群、同人、同操作人、同一秒——只记一次） | `group_blacklist.py` | `leave_auto_blacklist_enabled`、`_times`、`_days` | 默认关；30 天 3 次 |

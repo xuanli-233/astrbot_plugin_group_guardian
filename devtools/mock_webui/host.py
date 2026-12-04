@@ -492,6 +492,15 @@ class FakeOneBot:
         mid = self._post(group_id, [{"type": "forward", "data": {}}], extra={"forward": nodes})
         return _ok({"message_id": mid, "forward_id": f"res{mid}"})
 
+    def act_get_msg(self, message_id, **_):
+        gid, msg = self.find_message(message_id)
+        if not msg or msg.get("recalled"):
+            return _fail("消息不存在")
+        m = (self.groups[gid]["members"].get(msg["user_id"]) or {})
+        return _ok({"message_id": msg["message_id"], "group_id": gid, "time": int(time.time()),
+                    "sender": {"user_id": msg["user_id"], "nickname": m.get("nickname", msg["nickname"]), "card": m.get("card", "")},
+                    "message": msg["segments"], "raw_message": msg["text"]})
+
     def act_delete_msg(self, message_id, **_):
         gid, msg = self.find_message(message_id)
         if not msg:
@@ -962,6 +971,8 @@ def sim_send(payload_json: str) -> str:
         return json.dumps({"ok": False, "message": "该用户不在群里（被踢出后可用「申请入群」重新加入）"})
     text = str(p.get("text") or "")
     segments = []
+    if p.get("reply"):  # 引用回复某条消息（成员举报、转发群里回复举报通知）
+        segments.append({"type": "reply", "data": {"id": str(p["reply"])}})
     ats = p.get("at") or []
     for qq in (ats if isinstance(ats, list) else [ats]):  # @ 某人：放在文字前面，和 QQ 里一样
         segments.append({"type": "at", "data": {"qq": str(qq)}})
@@ -993,7 +1004,9 @@ def sim_send(payload_json: str) -> str:
             replies = _run_handler(COMMANDS[word[1:]], event, reply_gid=gid)
         else:
             # 群主 @ 全群拉黑 / @机器人 帮助（owner_blacklist.py）：处理了就不再审核
-            replies = _run_handler("_on_owner_at_blacklist", event, reply_gid=gid)
+            replies = _run_handler("_on_member_report", event, reply_gid=gid)
+            if not event.is_stopped():
+                replies += _run_handler("_on_owner_at_blacklist", event, reply_gid=gid)
             if not event.is_stopped():
                 replies += _run_handler("_handle_message", event, reply_gid=gid)
     except Exception as e:
