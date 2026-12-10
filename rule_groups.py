@@ -44,9 +44,10 @@ RG_KICK_DAYS_DEFAULT = 7
 #   kick_groups  同时在 ≥ N 个管理的群（群成员缓存）
 #   kick_kicked  被踢过 ≥ N 次（退群记录，所有群合计）
 #   kick_left    主动退群过 ≥ N 次（同上）
+#   kick_level   所有管理的群里最高的群等级低于 N 级（群成员缓存；都不知道时问一次本群）
 #   kick_match   any 满足任意一项就踢 / all 全部满足才踢
 RG_KICK_CONDS = {"kick_days": (3650, "入群天数"), "kick_groups": (500, "所在群数"), "kick_kicked": (1000, "被踢次数"),
-                 "kick_left": (1000, "主动退群次数")}
+                 "kick_left": (1000, "主动退群次数"), "kick_level": (200, "最高群等级")}
 RG_KICK_MATCH = {"any": "满足任意一项", "all": "全部满足"}
 RG_NAME_CARD_MAX = 30
 DEFAULT_NOTICE = "[群管] {name} 的消息含违规内容，已撤回"
@@ -163,7 +164,7 @@ class RuleGroupMixin:
                 # kick_days：只踢入群不满这么多天的人（0 = 不看入群时间）；不满足时按上面的禁言处理
                 "kick": kick if kick in RG_KICK_MODES else "",
                 "kick_days": max(0, min(3650, kick_days)),
-                "kick_groups": cond("kick_groups"), "kick_kicked": cond("kick_kicked"), "kick_left": cond("kick_left"),
+                "kick_groups": cond("kick_groups"), "kick_kicked": cond("kick_kicked"), "kick_left": cond("kick_left"), "kick_level": cond("kick_level"),
                 "kick_match": str(action.get("kick_match") or "any") if str(action.get("kick_match") or "any") in RG_KICK_MATCH
                 else "any",
                 # 名片 / 昵称命中时：name_reset 把群名片改成 name_card（空 = 默认文字）；被踢前总是先改
@@ -422,7 +423,7 @@ class RuleGroupMixin:
         if not 0 <= kick_days <= 3650:
             return None, "入群天数填 0–3650（0 = 不看入群时间）", []
         conds = {}
-        for ckey in ("kick_groups", "kick_kicked", "kick_left"):
+        for ckey in ("kick_groups", "kick_kicked", "kick_left", "kick_level"):
             raw = action.get(ckey)
             try:
                 value = 0 if raw in (None, "") else int(raw)
@@ -650,6 +651,8 @@ class RuleGroupMixin:
             parts.append(f"被踢过 ≥{a['kick_kicked']} 次")
         if a.get("kick_left"):
             parts.append(f"主动退群 ≥{a['kick_left']} 次")
+        if a.get("kick_level"):
+            parts.append(f"最高群等级低于 {a['kick_level']} 级")
         if not parts:
             return "不看条件，命中就踢"
         return (" 且 " if a.get("kick_match") == "all" else " 或 ").join(parts)

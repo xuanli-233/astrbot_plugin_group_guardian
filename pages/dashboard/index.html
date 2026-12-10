@@ -4841,7 +4841,8 @@ var RG_KICK_CONDS = [
   ['kick_days', '入群不满', '天', 3650, '新进群的人'],
   ['kick_groups', '同时在 ≥', '个管理的群', 500, '按群成员缓存数；广告号常常一次进很多群'],
   ['kick_kicked', '被踢过 ≥', '次', 1000, '退群记录里所有群合计（谁踢的都算）'],
-  ['kick_left', '主动退群 ≥', '次', 1000, '退群记录里所有群合计；打完广告就退的号']
+  ['kick_left', '主动退群 ≥', '次', 1000, '退群记录里所有群合计；打完广告就退的号'],
+  ['kick_level', '所有群最高等级低于', '级', 200, '按群成员缓存里各群的等级取最高；不知道等级的不算满足']
 ];
 function rgKickCondText(a) {
   var parts = [];
@@ -4849,6 +4850,7 @@ function rgKickCondText(a) {
   if (Number(a.kick_groups) > 0) parts.push('在 ≥' + a.kick_groups + ' 个群');
   if (Number(a.kick_kicked) > 0) parts.push('被踢过 ≥' + a.kick_kicked + ' 次');
   if (Number(a.kick_left) > 0) parts.push('主动退群 ≥' + a.kick_left + ' 次');
+  if (Number(a.kick_level) > 0) parts.push('最高群等级低于 ' + a.kick_level + ' 级');
   return parts.join(a.kick_match === 'all' ? ' 且 ' : ' 或 ');
 }
 // forceRecall：码黑名单等用默认组处理方式的命中总是撤回，不看默认组的「撤回」开关
@@ -4928,7 +4930,7 @@ function rgToDraft(g) {
     keywords: g.keywords.map(mnRuleParse), codes: g.code_rules.map(rgCodeParse), apps: g.apps.map(rgAppParse), names: (g.names || []).map(mnRuleParse),
     cards: { group_card: (g.cards || {}).group_card || '', allow: ((g.cards || {}).allow || []).join(' ') },
     action: Object.assign({ recall: true, mute: false, mute_minutes: 30, notice: false, notice_template: '', kick: '', kick_days: 7,
-      kick_groups: 0, kick_kicked: 0, kick_left: 0, kick_match: 'any', name_reset: true, name_card: '' }, g.action)
+      kick_groups: 0, kick_kicked: 0, kick_left: 0, kick_level: 0, kick_match: 'any', name_reset: true, name_card: '' }, g.action)
   };
 }
 async function rgSelect(id, silent) {
@@ -4939,7 +4941,7 @@ async function rgSelect(id, silent) {
     RG.draft = id === 'preset' ? rgPresetDraft() : { id: 0, is_default: false, name: '', enabled: true, scope: [], names: [], keywords: [{ type: 'contains', value: '' }], codes: [], apps: [],
       cards: { group_card: '', allow: '' },
       action: { recall: true, mute: false, mute_minutes: 30, notice: false, notice_template: '', kick: '', kick_days: 7,
-        kick_groups: 0, kick_kicked: 0, kick_left: 0, kick_match: 'any' } };
+        kick_groups: 0, kick_kicked: 0, kick_left: 0, kick_level: 0, kick_match: 'any' } };
     RG.dirty = true;
   } else {
     var g = RG.groups.filter(function(x) { return x.id === Number(id); })[0];
@@ -4999,7 +5001,7 @@ function rgShowCodes(d) {
   });
 }
 function rgKickCondHtml(a) {
-  var any = Number(a.kick_days) > 0 || Number(a.kick_groups) > 0 || Number(a.kick_kicked) > 0 || Number(a.kick_left) > 0;
+  var any = Number(a.kick_days) > 0 || Number(a.kick_groups) > 0 || Number(a.kick_kicked) > 0 || Number(a.kick_left) > 0 || Number(a.kick_level) > 0;
   return '<div class="rg-kick-cond"><div class="mn-row" style="margin:0 0 6px"><b>踢谁</b>' +
     '<select class="input-sm" style="width:200px" data-rg-f="kick_match">' +
     [['any', '满足下面任意一项就踢'], ['all', '下面填了的全部满足才踢']].map(function(o) { return '<option value="' + o[0] + '"' + ((a.kick_match || 'any') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
@@ -5093,7 +5095,7 @@ function rgField(path, el) {
   else if (path === 'card_mode') { d.cards.group_card = v; rgRenderEditorKeep(); }
   else if (path === 'card_allow') d.cards.allow = v;
   else if (path === 'kick') { d.action.kick = v; rgRenderEditorKeep(); }
-  else if (path === 'kick_days' || path === 'kick_groups' || path === 'kick_kicked' || path === 'kick_left') {
+  else if (path === 'kick_days' || path === 'kick_groups' || path === 'kick_kicked' || path === 'kick_left' || path === 'kick_level') {
     d.action[path] = v === '' ? '' : Number(v);
     var lab = el.closest && el.closest('.rg-kc'); if (lab) lab.classList.toggle('on', Number(v) > 0);
   }
@@ -5143,7 +5145,7 @@ function rgCollect() {
   return { bad: bad, data: { id: d.id || undefined, name: String(d.name).trim(), enabled: d.is_default ? true : d.enabled, scope: scope,
     keywords: kw, code_rules: codes, apps: apps, names: names, cards: { group_card: d.cards.group_card, allow: allow },
     action: Object.assign({}, d.action, { kick_days: d.action.kick ? kd : (Number(d.action.kick_days) || 7),
-      kick_groups: Number(d.action.kick_groups) || 0, kick_kicked: Number(d.action.kick_kicked) || 0, kick_left: Number(d.action.kick_left) || 0,
+      kick_groups: Number(d.action.kick_groups) || 0, kick_kicked: Number(d.action.kick_kicked) || 0, kick_left: Number(d.action.kick_left) || 0, kick_level: Number(d.action.kick_level) || 0,
       kick_match: d.action.kick_match === 'all' ? 'all' : 'any' }) } };
 }
 async function rgSave() {

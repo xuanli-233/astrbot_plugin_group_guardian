@@ -324,6 +324,41 @@ class KickConditionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self._hit(self._h(join_days=1, groups=5, kicks=1, kick_groups=3, kick_kicked=1,
                                                 kick_match="all")))
 
+    async def test_max_level_below(self):
+        def mk(levels, api_level=None, mute=False, **action):
+            h = self._h(kick_days=0, mute=mute, **action)
+            h._mbr_groups = lambda uid: [{"group_id": str(i), "level": lv} for i, lv in enumerate(levels)]
+            if api_level is not None:
+                async def api(client, act, name="", **kw):
+                    h.api.append(act)
+                    return True, {"level": str(api_level)}, ""
+                h._call_group_api_result = api
+            return h
+        # 最高等级 3 级（<10）：踢
+        h = mk([1, 3], kick_level=10)
+        self.assertTrue(await self._hit(h))
+        self.assertIn("最高群等级 3 级", h.kicks[0][4]["reason"])
+        # 有一个群 12 级：不踢，没开禁言 = 只撤回
+        h = mk([1, 12], kick_level=10)
+        self.assertFalse(await self._hit(h))
+        self.assertEqual(h.mutes, [])
+        self.assertIn("不低于 10 级", h.ops[-1][1]["reason"])
+        self.assertTrue(h.ops[-1][1]["result"].startswith("撤回"))
+        # 缓存里不知道等级：问一次本群；协议端也不知道 → 不踢
+        h = mk([0], kick_level=10)
+        self.assertFalse(await self._hit(h))
+        self.assertIn("不知道群等级", h.ops[-1][1]["reason"])
+        self.assertTrue(await self._hit(mk([0], api_level=2, kick_level=10)))
+        # 和其它条件「全部满足」
+        self.assertFalse(await self._hit(mk([2], groups=1, kick_level=10, kick_groups=3, kick_match="all")))
+        # 校验与说明
+        hh = _H()
+        base = {"name": "x", "keywords": ["a"]}
+        self.assertIn("最高群等级", hh._rg_save(dict(base, action={"kick": "kick", "kick_level": 999}))[1])
+        saved, err, _ = hh._rg_save(dict(base, action={"kick": "block", "kick_days": 0, "kick_level": 10}))
+        self.assertEqual((err, saved["action"]["kick_level"]), ("", 10))
+        self.assertIn("最高群等级低于 10 级", hh.ops[-1][1]["detail"])
+
     async def test_no_conditions_kicks_everyone_and_validation(self):
         self.assertTrue(await self._hit(self._h(join_days=400, kick_days=0)))                    # 都没填：命中就踢
         h = _H()

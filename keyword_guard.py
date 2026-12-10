@@ -355,6 +355,30 @@ class KeywordGuardMixin:
         except Exception:
             return 0
 
+    async def _hg_max_level(self, client, group_id: str, user_id: str) -> Optional[int]:
+        """这个人在所有管理的群里最高的群等级（群成员缓存，备份群不算）；都不知道时问一次本群的协议端，仍不知道返回 None。"""
+        best = 0
+        groups = getattr(self, "_mbr_groups", None)
+        if callable(groups):
+            is_backup = getattr(self, "_is_backup_group", None)
+            try:
+                for g in groups(str(user_id)):
+                    if not (callable(is_backup) and is_backup(g["group_id"])):
+                        best = max(best, int(g.get("level") or 0))
+            except Exception:
+                best = 0
+        if not best and client is not None and callable(getattr(self, "_call_group_api_result", None)):
+            try:
+                ok, info, _err = await self._call_group_api_result(
+                    client, "get_group_member_info", "查询群等级",
+                    group_id=self._safe_int(group_id, 0), user_id=self._safe_int(user_id, 0), no_cache=True)
+                if ok and isinstance(info, dict):
+                    lvl = getattr(self, "_dir_level", None)
+                    best = lvl(info.get("level")) if callable(lvl) else self._safe_int(info.get("level"), 0)
+            except Exception:
+                best = 0
+        return best or None
+
     def _hg_leave_counts(self, user_id: str) -> Tuple[int, int]:
         """(被踢次数, 主动退群次数)，退群记录里所有群合计。"""
         summary = getattr(self, "_ll_user_summary", None)
@@ -370,7 +394,7 @@ class KeywordGuardMixin:
         """按规则组的「踢谁」条件判断 → (踢不踢, 说明)。说明：踢时写满足了哪几项，不踢时写为什么。
 
         条件（都是 0 = 不看）：入群不满 kick_days 天、在 ≥ kick_groups 个群、被踢过 ≥ kick_kicked 次、
-        主动退群 ≥ kick_left 次；kick_match = any 满足任意一项 / all 全部满足。一项都没填 = 命中就踢。
+        主动退群 ≥ kick_left 次、所有群最高等级低于 kick_level 级；kick_match = any 满足任意一项 / all 全部满足。一项都没填 = 命中就踢。
         入群时间查不到的，「入群天数」这一项算不满足（宁可不踢）。
         """
         exempt = getattr(self, "_is_blacklist_exempt", None)
@@ -388,6 +412,14 @@ class KeywordGuardMixin:
         if need_groups > 0:
             n = self._hg_user_groups(user_id)
             results.append((n >= need_groups, f"在 {n} 个群" + ("" if n >= need_groups else f"（不到 {need_groups} 个）")))
+        level_limit = int(action.get("kick_level", 0) or 0)
+        if level_limit > 0:
+            level = await self._hg_max_level(client, group_id, user_id)
+            if level is None:
+                results.append((False, "不知道群等级"))
+            else:
+                results.append((level < level_limit, f"最高群等级 {level} 级"
+                                + ("" if level < level_limit else f"（不低于 {level_limit} 级）")))
         need_kicked, need_left = int(action.get("kick_kicked", 0) or 0), int(action.get("kick_left", 0) or 0)
         if need_kicked > 0 or need_left > 0:
             kicked, left = self._hg_leave_counts(user_id)
